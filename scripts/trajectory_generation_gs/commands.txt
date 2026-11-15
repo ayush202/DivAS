@@ -1,0 +1,38 @@
+Trajectory generation - GS (2DGS) backbone
+==========================================
+
+All commands are run from the torch-ngp/ directory so relative paths
+(WORKSPACE = "output/llff/trex", etc.) resolve correctly.
+
+--- 1. LLFF spiral / sweep (e.g. trex) ---
+# Edit WORKSPACE, N_FRAMES, AZIMUTH_DEG, ELEVATION_DEG, OUT_PATH at the
+# top of the script as needed.
+python scripts/trajectory_generation_gs/generate_trajectory_gs.py
+
+# Render with the GS evaluation pipeline (MODE 2):
+python -m files.code_files.evaluation \
+    --backbone gs \
+    --workspace output/llff/trex \
+    --render_trajectory trajectory_files/trajectory_gs.json
+
+
+--- 2. MIP-NeRF 360 ring (e.g. bonsai / garden / kitchen) ---
+# Edit WORKSPACE, N_FRAMES, ELEVATION_DEG, RADIUS_SCALE, OUT_PATH.
+python scripts/trajectory_generation_gs/generate_trajectory_mip_gs.py
+
+# Render:
+python -m files.code_files.evaluation \
+    --backbone gs \
+    --workspace output/mip/bonsai \
+    --render_trajectory trajectory_files/trajectory_mip_gs.json
+
+
+Notes
+-----
+- Output JSON: {"trajectory": [4x4 W2C, ...]} in standard COLMAP convention
+  (+X right, +Y down, +Z forward). The GS branch in
+  files/code_files/evaluation.py (~line 640) reads each entry as W2C directly.
+- Scene center / radius / up are derived from the trained 2DGS cameras
+  (Scene.getTrainCameras()); the orbit positions themselves are synthesized
+  and are novel views, not training-camera copies.
+- If frames feel too close to / far from the scene, scale RADIUS_SCALE.

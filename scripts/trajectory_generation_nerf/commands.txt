@@ -1,0 +1,35 @@
+Trajectory generation - NeRF backbone
+=====================================
+
+All commands are run from the torch-ngp/ directory so the relative
+DATASET / OUT_DIR paths inside the scripts resolve correctly.
+
+--- 1. LLFF spiral (e.g. trex) ---
+# Edit DATASET, OUT_DIR, N_FRAMES, LLFF_SCALE at the top of the script.
+python scripts/trajectory_generation_nerf/generate_trajectory.py
+
+# Render with the NeRF evaluation pipeline (LLFF branch):
+python -m files.code_files.evaluation \
+    --backbone nerf \
+    --workspace experiments/exp_14 \
+    --render_trajectory experiments/exp_14/trajectory_files/trajectory.json
+
+
+--- 2. MIP-NeRF 360 ring (e.g. bonsai) ---
+# Edit DATASET_PATH, OUT_DIR, N_FRAMES, ELEVATION_DEG, RADIUS_SCALE.
+python scripts/trajectory_generation_nerf/generate_trajectory_mip.py
+
+# Render:
+python -m files.code_files.evaluation \
+    --backbone nerf \
+    --workspace <your mip workspace> \
+    --render_trajectory trajectory_files/trajectory.json
+
+
+Notes
+-----
+- Output JSON: {"trajectory": [4x4 C2W, ...]} in NeRF / Blender convention
+  (columns: right, -up, forward). Consumed by the LLFF / MIP branches in
+  files/code_files/evaluation.py (~lines 190 and 274) which feed `pose` to
+  trainer.test_gui() as a C2W matrix directly.
+- LLFF_SCALE must match the scale you used when training (default 0.33).

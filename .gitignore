@@ -1,0 +1,21 @@
+# Python bytecode caches. A pattern without a leading "/" matches at every depth, so this
+# covers all __pycache__ folders (files/, files/code_files/, scripts/, raymarching/,
+# segmentation/, shencoder/, LLFF_encoder/, MIP_encoder/, 2d-gaussian-splatting/, sam_ckpt/ ...).
+__pycache__/
+*.py[cod]
+
+# Build outputs of the CUDA extensions
+build/
+*.egg-info/
+*.so
+
+# SAM is installed with pip and its checkpoint is downloaded (see README)
+sam_ckpt/
+
+# Logs, experiments and large weights
+*.log
+log.txt
+gpu_usage_log.csv
+experiments/
+*.pth
+*.npz
