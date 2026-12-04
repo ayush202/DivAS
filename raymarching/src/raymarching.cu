@@ -22,16 +22,11 @@ inline constexpr __device__ float RSQRT3() { return 0.5773502691896258f; }
 inline constexpr __device__ float PI() { return 3.141592653589793f; }
 inline constexpr __device__ float RPI() { return 0.3183098861837907f; }
 
-//inline constexpr __device__ uint32_t NERF_GRIDSIZE() { return 128; }
-//inline  __device__ uint32_t NERF_GRIDSIZE() { return nerf_grid_size; }
-//inline __device__ uint32_t NERF_GRID_N_CELLS() { return NERF_GRIDSIZE() * NERF_GRIDSIZE() * NERF_GRIDSIZE(); }
-
 inline __device__ uint32_t NERF_GRID_N_CELLS(uint32_t size) { return size * size * size; }
 
 inline __device__ uint32_t grid_mip_offset(uint32_t mip, uint32_t grid_size) {
 	return NERF_GRID_N_CELLS(grid_size) * mip;
 }
-
 
 template <typename T>
 inline __host__ __device__ T div_round_up(T val, T divisor) {
@@ -911,14 +906,12 @@ __device__ vec2<scalar_t> pos_to_uv(
     const ivec2<int>& resolution,
     const vec2<scalar_t>& focal_length,
     const mat4x3& camera_matrix,
-    const bool flag,
     const vec2<scalar_t>& screen_center
 ){
     //Transform the position to camera space
     const vec3<float> camera_pos = camera_matrix.get_translation();
     vec3<float> pos_float = vec3<float>{(float)pos.x, (float)pos.y, (float)pos.z};
     vec3<float> dir = vec3<float>(pos_float - camera_pos);
-    //vec3<float> norm_dir = normalize(dir);
 
     // Apply camera rotation (inverse transform)
     vec3<float> cam_x = camera_matrix[0];
@@ -930,43 +923,19 @@ __device__ vec2<scalar_t> pos_to_uv(
         dot(dir, cam_y),
         dot(dir, cam_z)
     );
-    if(flag){
-        printf("\nresolution: %d %d focal_length: %.4f, %.4f", resolution.x, resolution.y, focal_length.x, focal_length.y);
-        printf("\nscreen_center:[%.4f, %.4f] \n", screen_center.x, screen_center.y);
-        printf("\npos_float %.4f, %.4f, %.4f\n", pos_float.x, pos_float.y, pos_float.z);
-        printf("\ncamera_pos  %.4f, %.4f, %.4f\n", camera_pos.x, camera_pos.y, camera_pos.z);
-        printf("\ndir %.4f, %.4f, %.4f\n", dir.x, dir.y, dir.z);
-        //printf("\nnorm_dir %.4f, %.4f, %.4f\n", norm_dir.x, norm_dir.y, norm_dir.z);
-        printf("\ncam_x : %.4f, %.4f, %.4f\n", cam_x.x, cam_x.y, cam_x.z);
-        printf("\ncam_y : %.4f, %.4f, %.4f\n", cam_y.x, cam_y.y, cam_y.z);
-        printf("\ncam_z : %.4f, %.4f, %.4f\n", cam_z.x, cam_z.y, cam_z.z);
-        printf("\ncam_dir: %.4f, %.4f, %.4f\n", cam_dir.x, cam_dir.y, cam_dir.z);
-    }
 
     // Perspective projection
     if (cam_dir.z <= 0) {
-        if(flag)
-            printf("\nBehind camera\n");
         return vec2<scalar_t>{-1.0f, -1.0f}; // Behind camera
     }
 
     float proj_x = cam_dir.x / cam_dir.z;
     float proj_y = cam_dir.y / cam_dir.z;
 
-    if(flag){
-        printf("\nproj_x:%.4f, proj_y:%.4f \n", proj_x, proj_y);
-    }
-
     // Convert to UV coordinates
     vec2<scalar_t> uv;
     uv.x = proj_x * focal_length.x / resolution.x  + screen_center.x ;
     uv.y = proj_y * focal_length.y / resolution.y  + screen_center.y ; // Invert y-axis
-
-    if(flag)
-    {
-        printf("\nsizeof(scalar_t) = %u bytes\n", sizeof(scalar_t));
-        printf("\nuv: [%.4f, %.4f\n", uv.x, uv.y);
-    }
 
     return uv;
 }
@@ -996,23 +965,14 @@ __global__ void kernel_composite_rays(
     const uint32_t C,
     const uint32_t bound,
     const float render_alpha,
-    const int debug_x,
-    const int debug_y,
     const float density_scale,
     const float cumulative_weight,
-    const uint8_t* __restrict__ segmentation_bitfield,
-    //Debug params
-    const ivec2<int>* __restrict__ resolution,
-    const scalar_t* __restrict__ cams,
-    const vec2<scalar_t>* __restrict__ focal_lengths, 
-    const vec2<scalar_t>* __restrict__ screen_centers
+    const uint8_t* __restrict__ segmentation_bitfield
 ) {
     const uint32_t n = threadIdx.x + blockIdx.x * blockDim.x;
     if (n >= n_alive) return;
 
     const int index = rays_alive[n]; // ray id
-    const uint32_t original_px = index % resolution[0].x;
-    const uint32_t original_py = index / resolution[0].x;
 
     // --- LOCATE CURRENT RAY'S GEOMETRY ---
     // This is the key change: we fetch the origin and direction for the current ray.
@@ -1061,158 +1021,26 @@ __global__ void kernel_composite_rays(
         if (deltas[0] == 0) break;
         
         scalar_t alpha = 1.0f - __expf(- sigmas[0] * deltas[0]);
-
-        /* 
-        T_0 = 1; T_i = \prod_{j=0}^{i-1} (1 - alpha_j)
-        w_i = alpha_i * T_i
-        --> 
-        T_i = 1 - \sum_{j=0}^{i-1} w_j
-        */
         const scalar_t T = 1 - weight_sum;
         
 
         vec3<scalar_t> pos = {origin.x + t * dir.x, origin.y + t * dir.y, origin.z + t * dir.z};
-        
-        const scalar_t debug_radius = 3.0f * 0.03125f;
-       
-        const vec3<scalar_t> target_voxel_pos = {0.078125f, -0.203125f, -1.171875f};
-        //Debug stuff
-        //Get camera parameters for this mask
-        /*mat4x3 cam_matrix;
-        int s = 0;
-        for(uint32_t i = 0; i < 12; ++i) {
-            cam_matrix.m[i] = static_cast<float>(cams[s * 12 + i]);
-        }
-        vec2<scalar_t> uv = pos_to_uv(pos, resolution[0], focal_lengths[0], cam_matrix, index == 375649, 
-            screen_centers[0]);
-        
-        uint32_t projected_x = static_cast<uint32_t>(uv.x * resolution[0].x);
-		uint32_t projected_y = static_cast<uint32_t>(uv.y * resolution[0].y);*/
-        bool flag = false;
-        bool flag1 = false;
-        //if(abs((int)projected_x - 673) <=5 && abs((int)projected_y - 372) <= 5) flag=true;
-        //if(abs((int)original_px - debug_x) <=3 && abs((int)original_py - debug_y) <= 3) flag=true;
-        //if(abs((int)original_px - 587) <=3 && abs((int)original_py - 543) <= 3) flag1=true;
-        //if(abs((int)original_px - 608) <=3 && abs((int)original_py - 564) <= 3) flag1=true;
-        /*if(original_px == debug_x && original_py == debug_y)
-        {
-            printf("\nOriginal coordinates index:%d origin:[%.4f, %.4f, %.4f] ray_d:[%.4f, %.4f, %.4f] t:%.4f pos:[%.4f, %.4f, %.4f]"
-                " projected:[%u, %u]\n"
-                , index, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, t, pos.x, pos.y, pos.z, projected_x, projected_y);
-        }*/
 
         vec3<scalar_t> rgb;
         scalar_t m= 0.0;
 
         if (render_mode == RenderMode::RGB) {
-            
             rgb.x = rgbs[0];
             rgb.y = rgbs[1];
-            rgb.z = rgbs[2];
-
-            //Debug stuff
-            if(flag){
-                if(flag)
-                {
-                    const scalar_t temp_weight = alpha * T;
-                    scalar_t temp_depth = 0.0f;
-                    uint32_t mip = clamp(mip_from_pos(pos.x, pos.y, pos.z, C), (uint32_t)0, (uint32_t)C - 1);
-                    vec3<float> pos_float = {(float)pos.x, (float)pos.y, (float)pos.z};
-                    uint32_t grid_idx = cascaded_grid_idx_at(pos_float, mip, bound, grid_size);//Morton-coded index within the cascade
-                    uint32_t voxel_idx = grid_idx + grid_mip_offset(mip, grid_size);// Global index across all cascades
-
-
-                    if((int)original_px == debug_x && (int)original_py == debug_y){
-                        vec3<scalar_t> vec_to_pos = {pos.x - origin.x, pos.y - origin.y, pos.z - origin.z};
-                        temp_depth = dot(camera_fwd, vec_to_pos);
-
-                        uint32_t level = voxel_idx / NERF_GRID_N_CELLS(grid_size);
-                        uint32_t pos_idx = voxel_idx % NERF_GRID_N_CELLS(grid_size);
-
-                        uint32_t x = __morton3D_invert(pos_idx>>0);
-                        uint32_t y = __morton3D_invert(pos_idx>>1);
-                        uint32_t z = __morton3D_invert(pos_idx>>2);
-
-                        scalar_t cascade_bound = fminf(scalbnf(1.0f, level), bound);
-
-                        scalar_t voxel_size = cascade_bound * 2.0f / grid_size;//scalbnf((2.0f * bound)/ NERF_GRIDSIZE(), level);
-                        vec3<scalar_t> voxel_pos = vec3<scalar_t>{
-                            ((scalar_t)x + 0.5f) / grid_size, 
-                            ((scalar_t)y + 0.5f) / grid_size, 
-                            ((scalar_t)z + 0.5f) / grid_size 
-                        }; // Normalized to [0,1] centered on voxel
-
-                        // Map to world coordinates in [-bound, bound]
-                        voxel_pos.x = (voxel_pos.x * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-                        voxel_pos.y = (voxel_pos.y * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-                        voxel_pos.z = (voxel_pos.z * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-
-                        scalar_t dist = distance(voxel_pos, pos);
-
-                        printf("\nVoxel selected for pixel:(px,py):[%d, %d] delta:[%.4f] sample_pos[%.4f, %.4f, %.4f] voxel_idx:[%u], mip:[%u]"
-                            " weight[%.4f] weight_sum[%.4f] T[%.4f] sigma:[%.4f] depth:[%.4f] expected_depth:[%.4f] origin:[%.4f, %.4f, %.4f] dir:[%.4f, %.4f, %.4f] "
-                            " voxel_pos:[%.4f, %.4f, %.4f] voxel_size:[%.4f] dist:[%.4f] \n", 
-                                original_px, original_py, t, pos.x, pos.y, pos.z, voxel_idx, mip, temp_weight, temp_weight + weight_sum,
-                                T, sigmas[0], temp_depth, d + temp_weight * t, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, voxel_pos.x,
-                                voxel_pos.y, voxel_pos.z, voxel_size, dist
-                            );
-                    }
-                        
-                        
-                }
-
-                rgb.x = 1.0f;
-                rgb.y = 1.0f;
-                rgb.z = 1.0f;
-            }
-            if(flag1)
-            {
-                rgb.x = 0.0f;
-                rgb.y = 0.0f;
-                rgb.z = 1.0f;
-            }
-            
+            rgb.z = rgbs[2];            
         } 
         else if (render_segment && render_mode == RenderMode::SEGMENT){
             bool is_segmented = is_voxel_segmented(pos, segmentation_bitfield, C, bound, grid_size);
-            if(flag)
-            {
-                uint32_t mip = clamp(mip_from_pos(pos.x, pos.y, pos.z, C), (uint32_t)0, (uint32_t)C - 1);
-                vec3<float> pos_float = {(float)pos.x, (float)pos.y, (float)pos.z};
-                uint32_t grid_idx = cascaded_grid_idx_at(pos_float, mip, bound, grid_size);//Morton-coded index within the cascade
-                uint32_t voxel_idx = grid_idx + grid_mip_offset(mip, grid_size);// Global index across all cascades
-                
-                /*if(voxel_idx == 1159833u || voxel_idx == 1159832u || voxel_idx == 1404173u)
-                {
-                    is_segmented = true;
-                    rgb.x = 1.0f;
-                    rgb.y = 0.0f;
-                    rgb.z = 0.0f;
-                }*/
-                    
-                const scalar_t temp_weight = alpha * T;
-                
-                
-                printf("\nVoxel selected for pixel:(px,py):[%d, %d] voxel_pos[%.4f, %.4f, %.4f] voxel_idx:[%u], mip:[%u]"
-                    " weight[%.4f] is_segmented:[%d]\n", original_px, original_py, pos.x, pos.y, pos.z, voxel_idx, mip, temp_weight,
-                    is_segmented);
-            }
-
-           
             if(is_segmented)
             {
-                if(!flag)
-                {
-                    rgb.x = rgbs[0];
-                    rgb.y = rgbs[1];
-                    rgb.z = rgbs[2];
-                }
-                else
-                {
-                    rgb.x = 1.0f;//Paint it red
-                    rgb.y = 0.0f;
-                    rgb.z = 0.0f;
-                }
+                rgb.x = rgbs[0];
+                rgb.y = rgbs[1];
+                rgb.z = rgbs[2];
             }
             else{
                 alpha = render_alpha;
@@ -1233,12 +1061,6 @@ __global__ void kernel_composite_rays(
                 rgb.y = 0.0f;
                 rgb.z = 0.0f;
             }
-            if(flag)
-            {
-                rgb.x = 1.0f; // Red
-                rgb.y = 0.0f;
-                rgb.z = 0.0f;
-            }
         }
         else if (render_segment && render_mode == RenderMode::OVERLAY_MASK){
             bool is_segmented = is_voxel_segmented(pos, segmentation_bitfield, C, bound, grid_size) && (weight_sum + alpha * T) > 1e-4;
@@ -1256,7 +1078,6 @@ __global__ void kernel_composite_rays(
             scalar_t z_depth = dot(camera_fwd, vec_to_pos) * depth_scale;
             rgb.x = rgb.y = rgb.z = z_depth;
         }
-
 
         const scalar_t weight = alpha * T;
         //Segmentation purposes
@@ -1286,22 +1107,9 @@ __global__ void kernel_composite_rays(
 
         // --- RENDER MODE LOGIC ---
         if(weight > max_weight){
-            max_weight = weight;
-            //Calculate the distane along the ray to the current sample
-            //scalar_t current_ray_dist = t;
-
-            //Calculate the 3D position of the sample point in world coordinates
-            //vec3<scalar_t> pos = {origin.x + t * dir.x, origin.y + t * dir.y, origin.z + t * dir.z}; 
-            
+            max_weight = weight; 
 
             depth_mw = z_depth;//dot(camera_fwd, vec_to_pos);
-            /*if(original_px == 673u && original_py == 372u)
-            {
-                printf("\nMaximum weighted sample:[%u, %u] depth_mw:[%.4f] cam_fwd[%.4f, %.4f, %.4f] vec_to_pos:[%.4f, %.4f, %.4f]"
-                    "origin:[%.4f, %.4f, %.4f] max_weight:[%.4f] t:[%.4f]\n", original_px, original_py, depth_mw, camera_fwd.x, 
-                    camera_fwd.y, camera_fwd.z, vec_to_pos.x, vec_to_pos.y, vec_to_pos.z, origin.x, origin.y, origin.z, max_weight,
-                     t);
-            }*/
             density_mw = sigmas[0];
         }
         
@@ -1321,8 +1129,6 @@ __global__ void kernel_composite_rays(
         deltas += 2;
         step++;
     }
-
-    //printf("[n=%d] rgb=(%f, %f, %f), d=%f\n", n, r, g, b, d);
 
     // rays_alive = -1 means ray is terminated early.
     if (step < n_step) {
@@ -1349,11 +1155,10 @@ __global__ void kernel_composite_rays(
 
 
 void composite_rays(const uint32_t n_alive, const uint32_t n_step, const float T_thresh, const uint32_t grid_size, at::Tensor& rays_alive, at::Tensor& rays_t, at::Tensor& sigmas, at::Tensor& rgbs, at::Tensor& deltas, at::Tensor& weights_sum, at::Tensor& depth, at::Tensor& image, at::Tensor& depth_range_max, const int depth_dim, at::Tensor& binary_mask, at::Tensor& density, const int render_mode, const at::Tensor& cam_fwd, const at::Tensor& rays_o, const at::Tensor& rays_d,
-                        const bool render_segment, const uint32_t C, const uint32_t bound, const float render_alpha, const int debug_x, const int debug_y,
+                        const bool render_segment, const uint32_t C, const uint32_t bound, const float render_alpha,
                         const float density_scale, const float cumulative_weight,
-                        const at::Tensor& segmentation_bitfield,
-                        //Debug params
-const at::Tensor& resolution, const at::Tensor& focal_lengths, const at::Tensor& cams, const at::Tensor& screen_centers) 
+                        const at::Tensor& segmentation_bitfield
+) 
 {
 
     RenderMode render_mode1 = static_cast<RenderMode>(render_mode);
@@ -1376,12 +1181,8 @@ const at::Tensor& resolution, const at::Tensor& focal_lengths, const at::Tensor&
         depth_scale,
         rays_o.data_ptr<scalar_t>(),
         rays_d.data_ptr<scalar_t>(),
-        render_segment, C, bound, render_alpha, debug_x, debug_y, density_scale, cumulative_weight,
-        segmentation_bitfield.data_ptr<uint8_t>(),
-        //Debug params
-        (const ivec2<int>*)resolution.data_ptr<int>(), cams.data_ptr<scalar_t>(), 
-        (const vec2<scalar_t>*)focal_lengths.data_ptr<scalar_t>(), 
-        (const vec2<scalar_t>*)screen_centers.data_ptr<scalar_t>()
+        render_segment, C, bound, render_alpha, density_scale, cumulative_weight,
+        segmentation_bitfield.data_ptr<uint8_t>()
     );
     }));
 }
@@ -1431,76 +1232,6 @@ void is_voxel_segmented_batch(const uint32_t n_elements, const at::Tensor& xyzs,
         voxel_indices.data_ptr<int>()
     );
     }));
-}
-
-template<typename scalar_t>
-__global__ void kernel_get_voxel_indices_batch(
-    const uint32_t n_samples,
-    const vec3<scalar_t>* __restrict__ xyzs,
-    const uint32_t C, //cascade
-    const uint32_t bound,
-    const uint32_t grid_size,
-    int* __restrict__ voxel_indices,
-    scalar_t* __restrict__ voxel_poses
-)
-{
-    const uint32_t i = threadIdx.x + blockIdx.x * blockDim.x;
-    if (i >= n_samples) return;
-
-    //Get the position for the current sample
-    const vec3<scalar_t> pos = xyzs[i];
-    const uint32_t mip = clamp(mip_from_pos(pos.x, pos.y, pos.z, C), (uint32_t)0, (uint32_t)C -1);
-    const vec3<float> pos_float = vec3<float>{(float)pos.x, (float)pos.y, (float)pos.z};
-    const uint32_t grid_idx = cascaded_grid_idx_at(pos_float, mip, bound, grid_size);
-
-
-    uint32_t voxel_idx = grid_idx + grid_mip_offset(mip, grid_size);
-
-    voxel_indices[i] = (int)voxel_idx;
-
-    uint32_t level = voxel_idx / NERF_GRID_N_CELLS(grid_size);
-    uint32_t pos_idx = voxel_idx % NERF_GRID_N_CELLS(grid_size);
-
-    uint32_t x = __morton3D_invert(pos_idx>>0);
-    uint32_t y = __morton3D_invert(pos_idx>>1);
-    uint32_t z = __morton3D_invert(pos_idx>>2);
-
-    scalar_t cascade_bound = fminf(scalbnf(1.0f, level), bound);
-
-    scalar_t voxel_size = cascade_bound * 2.0f / grid_size;//scalbnf((2.0f * bound)/ NERF_GRIDSIZE(), level);
-    vec3<scalar_t> voxel_pos = vec3<scalar_t>{
-        ((scalar_t)x + 0.5f) / grid_size, 
-        ((scalar_t)y + 0.5f) / grid_size, 
-        ((scalar_t)z + 0.5f) / grid_size 
-    }; // Normalized to [0,1] centered on voxel
-
-    // Map to world coordinates in [-bound, bound]
-    voxel_pos.x = (voxel_pos.x * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-    voxel_pos.y = (voxel_pos.y * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-    voxel_pos.z = (voxel_pos.z * 2.0f - 1.0f) * cascade_bound;//bound * scalbnf(1.0f, level);
-
-    voxel_poses[3*i] = voxel_pos.x;
-    voxel_poses[3*i + 1] = voxel_pos.y;
-    voxel_poses[3*i + 2] = voxel_pos.z;
-}
-
-void get_voxel_indices_batch(const uint32_t n_elements, const at::Tensor& xyzs, const int C, const int bound, const uint32_t grid_size, at::Tensor& voxel_indices, at::Tensor& voxel_pos
-)
-{
-    static constexpr uint32_t N_THREAD = 128;
-
-    AT_DISPATCH_FLOATING_TYPES(
-        xyzs.scalar_type(), "get_voxel_indices_batch", ([&] {
-        kernel_get_voxel_indices_batch<<<div_round_up(n_elements, N_THREAD), N_THREAD>>>(
-            n_elements,
-            (const vec3<scalar_t>*)xyzs.data_ptr<scalar_t>(),
-            C,
-            bound,
-            grid_size, 
-            voxel_indices.data_ptr<int>(),
-            voxel_pos.data_ptr<scalar_t>() 
-        );
-        }));
 }
 
 template<typename scalar_t>
@@ -1574,5 +1305,4 @@ void get_morton_indices_batch(const uint32_t n_elements, const at::Tensor& xyzs,
             grid_indices.data_ptr<int>()
         );
         }));
-
 }

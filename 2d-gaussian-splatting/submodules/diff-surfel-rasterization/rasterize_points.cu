@@ -56,9 +56,7 @@ RasterizeGaussiansCUDA(
 	const int degree,
 	const torch::Tensor& campos,
 	const bool prefiltered,
-	const bool compute_depth_maps,  //edited by me
-	const bool mask_aware_clip,
-	const torch::Tensor& surfel_extents,
+	const bool compute_depth_maps,  // DivAS:write the segmentation depth maps
 	const bool debug,
 	const float cumulative_weight)
 {
@@ -89,8 +87,9 @@ RasterizeGaussiansCUDA(
   torch::Tensor out_color = torch::full({NUM_CHANNELS, H, W}, 0.0, float_opts);
   //BEFORE 
   //torch::Tensor out_others = torch::full({3+3+1, H, W}, 0.0, float_opts);
-  //AFTER // AFTER: always allocate full 13 channels; depth-map planes stay zero during training
-  torch::Tensor out_others = torch::full({3+3+1+6, H, W}, 0.0, float_opts);//edited by me
+  //AFTER // AFTER: always allocate full 10 channels; depth-map planes stay zero during training
+  // DivAS: 3 extra planes for the segmentation depth maps. They stay zero unless compute_depth_maps is set.
+  torch::Tensor out_others = torch::full({3+3+1+3, H, W}, 0.0, float_opts);
   torch::Tensor radii = torch::full({P}, 0, means3D.options().dtype(torch::kInt32));
   
   torch::Device device(torch::kCUDA);
@@ -102,14 +101,6 @@ RasterizeGaussiansCUDA(
   std::function<char*(size_t)> binningFunc = resizeFunctional(binningBuffer);
   std::function<char*(size_t)> imgFunc = resizeFunctional(imgBuffer);
 
-  //Edited by me Segmentation-related
-  // Empty tensor → nullptr; otherwise raw float* of contiguous data. 
-  const float* surfel_extents_ptr = nullptr;
-  if(mask_aware_clip && surfel_extents.numel() > 0){
-	CHECK_INPUT(surfel_extents);
-	surfel_extents_ptr = surfel_extents.contiguous().data_ptr<float>();
-  }
-  
   int rendered = 0;
   if(P != 0)
   {
@@ -140,9 +131,7 @@ RasterizeGaussiansCUDA(
 		tan_fovx,
 		tan_fovy,
 		prefiltered,
-		compute_depth_maps, // edited by me
-		mask_aware_clip,
-		surfel_extents_ptr,
+		compute_depth_maps,
 		out_color.contiguous().data<float>(),
 		out_others.contiguous().data<float>(),
 		radii.contiguous().data<int>(),

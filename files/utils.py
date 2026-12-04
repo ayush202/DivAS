@@ -1,17 +1,13 @@
 import os
 import glob
 import tqdm
-import math
 import imageio
 import random
-import warnings
 import tensorboardX
 
 import numpy as np
-import pandas as pd
 
 import time
-from datetime import datetime
 
 import cv2
 import matplotlib.pyplot as plt
@@ -21,7 +17,6 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 import torch.distributed as dist
-from torch.utils.data import Dataset, DataLoader
 
 import trimesh
 import mcubes
@@ -132,8 +127,6 @@ def get_rays(poses, intrinsics, H, W, N=-1, error_map=None, patch_size=1, simple
             inds = inds_x * W + inds_y
 
             results['inds_coarse'] = inds_coarse # need this when updating error_map
-        
-        #print(f'random_sample {random_sample} i.shape {i.shape} inds.shape {inds.shape} B {B} N {N}')
 
         i = torch.gather(i, -1, inds)
         j = torch.gather(j, -1, inds)
@@ -145,8 +138,6 @@ def get_rays(poses, intrinsics, H, W, N=-1, error_map=None, patch_size=1, simple
             results['j'] = j.long().cpu()
             i = i.unsqueeze(-1)
             j = j.unsqueeze(-1)
-        
-        #print(f'After resizing random_sample {random_sample} i.shape {i.shape}')
 
     else:
         inds = torch.arange(H*W, device=device).expand([B, H*W])
@@ -167,9 +158,6 @@ def get_rays(poses, intrinsics, H, W, N=-1, error_map=None, patch_size=1, simple
         #directions = directions / torch.norm(directions, dim=-1, keepdim=True)  # do not normalize to get actual depth, ref: https://github.com/dunbar12138/DSNeRF/issues/29
     
     rays_d = directions @ poses[:, :3, :3].transpose(-1, -2) # (B, N, 3)
-    #print(f'directions {directions[:, 265289, :]} poses[:, :3, :3].transpose(-1, -2) {poses[:, :3, :3].transpose(-1, -2)}')
-    #print(f'\n\n rays_d[] {rays_d[:, 265289, :]}')
-
     rays_o = poses[..., :3, 3] # [B, 3]
     rays_o = rays_o[..., None, :].expand_as(rays_d) # [B, N, 3]
 
@@ -200,8 +188,6 @@ def project_to_3D(pose, intrinsics, W, H, pts_2d, depth_map, simple_norm):
     depth_map = torch.from_numpy(depth_map).to(pose.device)
 
     rays = get_rays(pose, intrinsics, H, W, simple_norm=simple_norm)
-    #print(f"\nrays_o {rays['rays_o'].shape} rays_d {rays['rays_d'].shape} pts {pts_2d} {pts_2d.shape} depth_map \
-    #      {type(depth_map)} {depth_map.shape}\n")
     
     # Reshape rays to be easily indexed by pixel coordinates (y, x)
     rays_o = rays['rays_o'].reshape(H, W, 3)
@@ -267,7 +253,6 @@ def project_to_2D(pose, intrinsics, W, H, pts_3d, depth_map, simple_norm, backbo
     fx, fy, cx, cy = intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3]
     pts_in_cam_z = pts_in_cam[:, 2]
 
-    #print(f'pts_in_cam_z {pts_in_cam_z}')
     #Filter out the pts that are behind the camera
     visible_mask = pts_in_cam_z > 0 if simple_norm else pts_in_cam_z < 0
     if not torch.any(visible_mask):
@@ -295,16 +280,12 @@ def project_to_2D(pose, intrinsics, W, H, pts_3d, depth_map, simple_norm, backbo
         print(f'Returning the empty array from projet_to_2D function return 1')
         return np.empty((0, 2), dtype=int)
 
-    #print(f'Projected 2D points before Depth check {valid_coords[:, 1].shape} \n {valid_coords[:, 0]} \n {valid_coords[:, 1]}')
     #Check against the rendered depth map to handle occlusions
     observed_depths = depth_map[valid_coords[:, 1], valid_coords[:, 0]]
     tolerance = 0.05 if backbone == 'nerf' else torch.clamp(0.05 * valid_depths, min=0.03, max=0.1)
     occulusion_mask = torch.abs(valid_depths - observed_depths) <= tolerance  # A small tolerance
-
-    print(f'valid_depths {valid_depths} \n observed_depths {observed_depths}')
     
     final_2d_pts = valid_coords[occulusion_mask]
-    #print(f'Projected 2D points after Depth check {valid_coords[:, 1].shape} \n {final_2d_pts[:, 0]} \n {final_2d_pts[:, 1]}')
 
     return final_2d_pts.cpu().numpy()
 
@@ -379,8 +360,6 @@ def torch_vis_2d(x, renormalize=False):
         if len(x.shape) == 3:
             x = x.permute(1,2,0).squeeze()
         x = x.detach().cpu().numpy()
-        
-    print(f'[torch_vis_2d] {x.shape}, {x.dtype}, {x.min()} ~ {x.max()}')
     
     x = x.astype(np.float32)
     
@@ -419,11 +398,7 @@ def extract_fields(bound_min, bound_max, resolution, query_func, S=128):
 
 
 def extract_geometry(bound_min, bound_max, resolution, threshold, query_func):
-    #print('threshold: {}'.format(threshold))
-    u = extract_fields(bound_min, bound_max, resolution, query_func)
-
-    #print(u.shape, u.max(), u.min(), np.percentile(u, 50))
-    
+    u = extract_fields(bound_min, bound_max, resolution, query_func)    
     vertices, triangles = mcubes.marching_cubes(u, threshold)
 
     b_max_np = bound_max.detach().cpu().numpy()
@@ -705,7 +680,6 @@ class Trainer(object):
     def log(self, *args, **kwargs):
         if self.local_rank == 0:
             if not self.mute: 
-                #print(*args)
                 self.console.print(*args, **kwargs)
             if self.log_ptr: 
                 print(*args, file=self.log_ptr)
@@ -763,7 +737,6 @@ class Trainer(object):
             return pred_rgb, None, loss
 
         images = data['images'] # [B, N, 3/4]
-        #print(f'images.shape {images.shape}')
           
         if images.ndim == 3:
             B, N, C = images.shape
@@ -794,7 +767,6 @@ class Trainer(object):
             update_proposal = False
             update_density_grid = False
 
-        #print(f'inside train_step going in render function {rays_o.shape}')
         outputs = self.model.render(rays_o, rays_d, staged=False, bg_color=bg_color, perturb=True, update_proposal=update_proposal, update_density_grid=update_density_grid, force_all_rays=False if self.opt.patch_size == 1 else True, **vars(self.opt))
 
         pred_rgb = outputs['image']
@@ -866,8 +838,6 @@ class Trainer(object):
         # loss_ws = - 1e-1 * pred_weights_sum * torch.log(pred_weights_sum) # entropy to encourage weights_sum to be 0 or 1.
         # loss = loss + loss_ws.mean()
 
-        #print(f'total_loss {total_loss.shape} {total_loss.min()} {total_loss.max()} {total_loss.mean()}')
-
         # adaptive num_rays
         if self.opt.adaptive_num_rays and self.opt.contract:
             self.opt.num_rays = int(
@@ -888,8 +858,6 @@ class Trainer(object):
             B = 1
             H, W, C = images.shape
 
-        #print(f'inside eval_step poses: {pose.shape} {pose}')
-
         if self.opt.color_space == 'linear':
             images[..., :3] = srgb_to_linear(images[..., :3])
 
@@ -901,8 +869,7 @@ class Trainer(object):
             gt_rgb = images
         
         outputs = self.model.render(rays_o, rays_d, staged=True, pose=pose, bg_color=bg_color, perturb=False, **vars(self.opt))
-
-        #print(f"outputs[image] {outputs['image'].shape} gt_rgb {gt_rgb.shape}")    
+   
         gt_rgb = gt_rgb.reshape(B, H, W, 3)    
         pred_rgb = outputs['image'].reshape(B, H, W, 3)
         pred_depth = outputs['depth'].reshape(B, H, W)
@@ -929,19 +896,14 @@ class Trainer(object):
         
         self.opt.H = H
         self.opt.W = W
-        #print(f'H {H} W {W}')
-        debug_flag = False
-        red_pixel= False
-        debug_x, debug_y = 418, 233#294, 342#400, 276#398, 282#409, 227#686, 368
         
         outputs = self.model.render(rays_o, rays_d, staged=True, render_mode=render_mode, pose=pose,
-                                    bg_color=bg_color, perturb=perturb, debug_flag=debug_flag, red_pixel=red_pixel, debug_x=debug_x,
-                                      debug_y=debug_y, **vars(self.opt))
+                                    bg_color=bg_color, perturb=perturb, **vars(self.opt))
         
 
         pred_rgb = outputs['image'].reshape(-1, H, W, 3)
         pred_depth = outputs['depth'].reshape(-1, H, W)
-        #print(f'outputs keys {outputs.keys()}')
+        
         if outputs['depth_range_max'] is not None:
             pred_depth_range_max = outputs['depth_range_max'].reshape(-1, H, W, 5)
         else:
@@ -956,12 +918,6 @@ class Trainer(object):
             pred_mask = outputs['mask'].reshape(-1, H, W)
         else:
             pred_mask = None
-
-        #For debugging purposes
-        if debug_flag:
-            print(f'pred_depth_range_max {pred_depth_range_max.shape} '
-                  f' {pred_depth_range_max[:, int(debug_y * downscale), int(debug_x * downscale)]}')
-
 
         return pred_rgb, pred_depth, pred_depth_range_max, pred_density, pred_mask
 
@@ -1168,10 +1124,8 @@ class Trainer(object):
         intrinsics = intrinsics * downscale
 
         pose = torch.from_numpy(pose).unsqueeze(0).to(self.device)
-       
-        #print(f'intrinsics {intrinsics}')
 
-        rays = get_rays(pose, intrinsics, rH, rW, -1, simple_norm=not self.opt.data_type in ['mip', '3dfront'])
+        rays = get_rays(pose, intrinsics, rH, rW, -1, simple_norm=self.opt.data_type != 'mip')
 
         data = {
             'rays_o': rays['rays_o'],
@@ -1286,16 +1240,11 @@ class Trainer(object):
             self.global_step += 1
 
             self.optimizer.zero_grad()
-
-            #print(f"Going inside train_step")
-            #start = time.time()
             
             counter += 1
             with torch.cuda.amp.autocast(enabled=self.fp16):
                 preds, truths, rgb_loss = self.train_step(data)
             
-            #print(f"ouside the train step after {time.time() - start} secs")
-
             #Calculate total loss for logging
             if self.freeze_nerf:
                 total_step_loss = 0
@@ -1461,10 +1410,7 @@ class Trainer(object):
                     truth = truths[0].detach().cpu().numpy()
                     truth = (truth * 255).astype(np.uint8)
 
-                    pred_depth = preds_depth[0].detach().cpu().numpy()
-                    #print(f'pred_depth in evaluate_one_epoch {save_path_depth} {pred_depth.min()} {pred_depth.max()} {pred_depth.mean()}')
-                    #exit(0)
-                    
+                    pred_depth = preds_depth[0].detach().cpu().numpy()       
                     
                     cv2.imwrite(save_path, cv2.cvtColor(pred, cv2.COLOR_RGB2BGR))
                     cv2.imwrite(save_path_gt, cv2.cvtColor(truth, cv2.COLOR_RGB2BGR))
@@ -1665,9 +1611,6 @@ def analyze_and_plot_gaussian_statistics(gaussians):
         xyz = raw_xyz[valid_splat_mask]
         scales = raw_scales[valid_splat_mask]
 
-        print(f'raw_xyz {raw_xyz.shape} raw_scales {raw_scales.shape}')
-        print(f'xyz {xyz.shape} scales {scales.shape}')
-
         # ==========================================
         # PART 1: RADIAL DISTANCE DISTRIBUTION (The Bound)
         # ==========================================
@@ -1767,14 +1710,12 @@ def project_to_3D_gs(x, y, depth_map, pose_matrix, fovx, fovy):
     Returns:
     np.ndarray: The [X, Y, Z] 3D world coordinate
     """
-    print(f'depth_map {type(depth_map)} {depth_map.shape}')
     H, W = depth_map.shape[:2]
    
     if x<0 or x >= W or y < 0 or y >= H:
         raise ValueError(f"Invalid 2D coordinates x:{x}.y:{y}")
     
     z_depth = float(depth_map[y, x])
-    print(f'x {x} y {y} z_depth {z_depth}')
 
     if z_depth <= 0.01 or z_depth > 100.0:
         print(f"[WARNING] Unprojecting a pixel with invalid depth: {z_depth}. Centroid may be inaccurate.")
@@ -1796,18 +1737,13 @@ def project_to_3D_gs(x, y, depth_map, pose_matrix, fovx, fovy):
     # --- Extract R and t from W2C ---
     R = pose_matrix[:3, :3]
     t = pose_matrix[:3, 3]
-
-    #print(f"Inside project_to_3D_gs: pose_matrix={pose_matrix} R={R} t={t}")
     
-
     # Final world point
     c2w = np.linalg.inv(pose_matrix)
 
     #world_point = R.T @ X_c - R.T @ t
     world_point = c2w @ X_c
    
-    #print(f'world_point {world_point}')
-
     return world_point[:3][None, :], z_depth
 
 #patch_fraction=0.25, fill_fraction=0.3,
@@ -1891,7 +1827,7 @@ def generate_centroid_views(rois_with_pos3d, render_fn, build_pos_fn, gaussians,
     Args:
     rois_with_pos3d : list of roi dicts, each must have 'pos3d', 'quat',
                      'r_initial', 'target_indices' (from Strategy 1). 
-    render_fn       : callable(w2c [4,4], W_int, H int) -> rae_depth[H, W, 7]
+    render_fn       : callable(w2c [4,4], W_int, H int) -> raw_depth[H, W, 4]
     build_pose_fn   : callable(rot, target_3d [3, ], zoom_radius float) -> w2c [4,4]
     gaussians       : GaussiamModel with .get_xyz
     fovX, fovY      : camrea FOV in radians
@@ -1942,7 +1878,7 @@ def generate_centroid_views(rois_with_pos3d, render_fn, build_pos_fn, gaussians,
 
             #Low-res depth probe
             raw_depth = render_fn(w2c, W_low, H_low) # [H_low, W_low, 7]
-            median_depth_map = raw_depth[..., 6] # channel 6 = median depth
+            median_depth_map = raw_depth[..., 3] # channel 3 = median depth
 
             patch = median_depth_map[cy_low - ph: cy_low + ph,
                                      cx_low - pw: cx_low  +pw]
@@ -2001,79 +1937,3 @@ def generate_centroid_views(rois_with_pos3d, render_fn, build_pos_fn, gaussians,
         }) 
 
     return results
-
-#Debugging functions:
-def debug_pixel_to_voxel(px, py, depth_map, w2c, W, H, fovX, fovY, scene_center, bound, grid_size, device, density_grid, density_bitfield):                                                                          
-    """                                                                                                                          
-    Given a prompt pixel (px, py) in a centroid view, compute:                                                                   
-    - The 3D world point at that pixel                                                                                           
-    - Its shifted coordinates (voxel grid space)                                                                                 
-    - The morton-encoded voxel_idx                                                                                               
-    - The density at that voxel                                                                                                  
-                                                                                                                                
-    This is the GS equivalent of NeRF's ray marching debug trace.                                                                
-    """                                                                                                                          
-    import raymarching                                                                                                              
-                                                                                                                                
-    # 1. Get depth at the prompt pixel (use median depth, channel 6)                                                            
-    z_depth = depth_map[py, px, 6]  # median depth from 2DGS
-    print(f"[DEBUG] Pixel ({px}, {py}): median_depth = {z_depth}")
-                                                                                                                                
-    if z_depth <= 0:                                                                                                             
-        print(f"[DEBUG] Invalid depth at pixel ({px}, {py})")
-        return None                                                                                                              
-                                                                                                                                
-    # 2. Unproject pixel to 3D camera space              
-    fx = W / (2.0 * math.tan(fovX / 2.0))
-    fy = H / (2.0 * math.tan(fovY / 2.0))
-    cx, cy = W / 2.0, H / 2.0   
-
-    # Direction in camera space (COLMAP: +Z forward)                                                                             
-    p_cam = np.array([
-        (px - cx) / fx * z_depth,                                                                                                
-        (py - cy) / fy * z_depth,
-        z_depth
-    ], dtype=np.float32)
-
-    # 3. Transform to world space using c2w
-    c2w = np.linalg.inv(w2c).astype(np.float32)
-    p_world = c2w[:3, :3] @ p_cam + c2w[:3, 3]
-    print(f"[DEBUG] 3D world point: {p_world}")
-
-    # 4. Shift to voxel grid coordinates (origin = scene_center)
-    scene_center_np = scene_center.cpu().numpy()
-    p_shifted = p_world - scene_center_np
-    print(f"[DEBUG] Shifted point: {p_shifted}")
-    print(f"[DEBUG] scene_center: {scene_center_np}")
-    print(f"[DEBUG] bound: {bound}, grid_size: {grid_size}")
-
-    # 5. Check if point is inside the voxel grid [-bound, bound]
-    if np.any(np.abs(p_shifted) >= bound):
-        print(f"[DEBUG] WARNING: Point is OUTSIDE the voxel grid!")
-        return None
-
-    # 6. Compute morton index using the same function as build_divas_gs_voxel_grid
-    p_tensor = torch.tensor(np.array([p_shifted]), dtype=torch.float32, device=device)
-    gs_mip = int(math.ceil(math.log2(bound)))
-    mips = torch.full((1,),  gs_mip, dtype=torch.int32, device=device)
-    grid_indices = torch.zeros(1, dtype=torch.int32, device=device)
-    raymarching.get_morton_indices_batch(
-        p_tensor, mips, 1, bound, grid_size, grid_indices
-    )
-    voxel_idx = grid_indices[0].item()
-
-    # 7. Query density and segmentation state
-    density_val = density_grid[voxel_idx].item()
-
-    # Check the bitfield too
-    byte_idx = voxel_idx // 8
-    bit_shift = voxel_idx % 8
-    is_dense = bool(density_bitfield[byte_idx].item() & (1 << bit_shift))
-
-    print(f"[DEBUG] voxel_idx: {voxel_idx}")
-    print(f"[DEBUG] density_grid[{voxel_idx}] = {density_val}")
-    print(f"[DEBUG] density_bitfield active: {is_dense}")
-    print(f"[DEBUG] Would pass density_thresh=10? {density_val >= 10}")
-    print(f"[DEBUG] Would pass density_thresh=0.5? {density_val >= 0.5}")
-
-    return voxel_idx

@@ -1,0 +1,133 @@
+MIT License
+
+Copyright (c) 2026 The DivAS Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+===============================================================================
+Third-party code
+===============================================================================
+
+The MIT License above covers the DivAS code. This repository also contains
+code from the projects listed below. That code remains under its own license.
+
+Which license applies to which part of the repository:
+
+* DivAS code (all files not listed below): MIT License (above).
+* torch-ngp derived files (item 1): MIT License.
+* 2d-gaussian-splatting/ (item 2): Gaussian-Splatting License,
+  non-commercial use only.
+* GLM headers (item 3): Happy Bunny License or MIT License.
+* files/colmap_utils.py (item 4): COLMAP BSD 3-Clause License.
+* scripts/colmap2nerf.py (item 5): NVIDIA Source Code License,
+  non-commercial use only.
+* SANeRF-HQ derived code (item 6): Apache License 2.0.
+
+The non-commercial terms of items 2 and 5 apply only to the files named in
+those items. They do not extend to the DivAS code or to the other parts of
+this repository.
+
+-------------------------------------------------------------------------------
+1. torch-ngp (MIT License)
+-------------------------------------------------------------------------------
+Source:    https://github.com/ashawkey/torch-ngp
+Copyright: Copyright (c) 2022 hawkey
+Used in:   The NeRF backbone (files/network.py, files/renderer.py,
+           files/provider.py, files/utils.py), encoding.py, activation.py and
+           the CUDA extensions raymarching/, shencoder/, freqencoder/,
+           LLFF_encoder/gridencoder/ and MIP_encoder/gridencoder/.
+           These files are derived from torch-ngp and are used under the
+           same MIT terms as stated above.
+
+-------------------------------------------------------------------------------
+2. 2D Gaussian Splatting, diff-surfel-rasterization and simple-knn
+   (Gaussian-Splatting License, non-commercial)
+-------------------------------------------------------------------------------
+Source:    https://github.com/hbb1/2d-gaussian-splatting
+             (commit 335ad612f2e783a4e57b9cbc4d1e167bd599fc98)
+           https://github.com/hbb1/diff-surfel-rasterization
+             (commit e0ed0207b3e0669960cfad70852200a4a5847f61)
+           https://gitlab.inria.fr/bkerbl/simple-knn
+             (commit f155ec04131cb579f53443a06879d37115f4612f)
+Copyright: Inria and the Max Planck Institut for Informatik (MPII)
+Used in:   2d-gaussian-splatting/ (the 2DGS backbone), a copy of the commits
+           above with modifications by the DivAS authors.
+Terms:     This code may be used for non-commercial research and evaluation
+           purposes only. The full terms are in
+           2d-gaussian-splatting/LICENSE.md and in the LICENSE.md file of each
+           submodule. The MIT License above does not apply to this folder.
+           Commercial use of the 2DGS backbone of DivAS requires permission
+           from the licensors of that code.
+
+-------------------------------------------------------------------------------
+3. GLM (Happy Bunny License or MIT License)
+-------------------------------------------------------------------------------
+Source:    https://github.com/g-truc/glm
+             (commit 5c46b9c07008ae65cb81ab79cd677ecc1934b903)
+Used in:   2d-gaussian-splatting/submodules/diff-surfel-rasterization/third_party/glm/
+Terms:     See copying.txt in that folder.
+
+-------------------------------------------------------------------------------
+4. COLMAP model reader (BSD 3-Clause License)
+-------------------------------------------------------------------------------
+Source:    https://github.com/colmap/colmap
+Copyright: Copyright (c) 2018, ETH Zurich and UNC Chapel Hill
+Used in:   files/colmap_utils.py
+Terms:     The license text is kept in the header of that file.
+
+-------------------------------------------------------------------------------
+5. Instant-NGP colmap2nerf.py (NVIDIA Source Code License, non-commercial)
+-------------------------------------------------------------------------------
+Source:    https://github.com/NVlabs/instant-ngp
+           (scripts/colmap2nerf.py at commit
+           66562143d03d4c921c1e592170eccaf19f27da90)
+Copyright: Copyright (c) 2020-2022, NVIDIA CORPORATION. All rights reserved.
+Used in:   scripts/colmap2nerf.py, copied without changes. It is only used to
+           build transforms.json for the LLFF scenes of the NeRF backbone.
+Terms:     This file may be used for non-commercial research and evaluation
+           purposes only. The full license is in
+           scripts/LICENSE_instant-ngp.txt. The MIT License above does not
+           apply to this file.
+
+-------------------------------------------------------------------------------
+6. SANeRF-HQ (Apache License 2.0)
+-------------------------------------------------------------------------------
+Source:    https://github.com/lyclyc52/SANeRF-HQ
+           (commit 434e08152c0ec63a357c76fd18754604348fe656)
+Copyright: The SANeRF-HQ authors
+Used in:   files/provider.py (COLMAP and Mip-NeRF 360 loading, pose
+           centering, and the held-out view split read from
+           example_test_views.json), files/renderer.py, files/network.py and
+           files/utils.py (proposal sampling, distortion loss and adaptive
+           ray count for unbounded scenes), the matching options of
+           main_nerf.py, and scripts/trajectory_generation_nerf/.
+           SANeRF-HQ is itself built on torch-ngp (item 1). The DivAS
+           authors modified these parts.
+Terms:     Apache License 2.0. The full license is in
+           files/LICENSE_SANeRF-HQ.txt.
+
+
+===============================================================================
+Dependencies that are not included
+===============================================================================
+
+Segment Anything (https://github.com/facebookresearch/segment-anything) is
+installed separately and is licensed under the Apache License 2.0. Its model
+checkpoint is downloaded separately and is not part of this repository.

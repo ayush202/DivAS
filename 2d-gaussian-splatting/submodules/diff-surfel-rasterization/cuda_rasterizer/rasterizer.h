@@ -48,9 +48,7 @@ namespace CudaRasterizer
 			const float* cam_pos,
 			const float tan_fovx, float tan_fovy,
 			const bool prefiltered,
-			const bool compute_depth_maps, //edited by me
-			const bool mask_aware_clip,
-			const float* surfel_extents, // [P, 4] flattened, may be nullptr
+			const bool compute_depth_maps, // DivAS:write the segmentation depth maps
 			float* out_color,
 			float* out_others,
 			int* radii = nullptr,

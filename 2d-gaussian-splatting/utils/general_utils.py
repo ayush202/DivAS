@@ -170,9 +170,8 @@ def colormap(img, cmap='jet'):
     fig.colorbar(im, ax=ax)
     fig.tight_layout()
     fig.canvas.draw()
-    #data = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
-    #data = data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
-    data = np.asarray(fig.canvas.buffer_rgba(), dtype=np.uint8)[..., :3] # edited by me
+    # DivAS: tostring_rgb() was removed in recent matplotlib, so read the RGBA buffer
+    data = np.asarray(fig.canvas.buffer_rgba(), dtype=np.uint8)[..., :3]
     img = torch.from_numpy(data / 255.).float().permute(2,0,1)
     plt.close()
     return img

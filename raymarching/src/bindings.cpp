@@ -17,7 +17,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("march_rays", &march_rays, "march rays (CUDA)");
     m.def("composite_rays", &composite_rays, "composite rays (CUDA)");
     m.def("is_voxel_segmented_batch", &is_voxel_segmented_batch, "is voxel segmented batch (CUDA)");
-    m.def("get_voxel_indices_batch", &get_voxel_indices_batch, "get voxel indices batch (CUDA)");
     m.def("get_mip_from_pos_batch", &get_mip_from_pos_batch, "get mip from pos batch (CUDA)");
     m.def("get_morton_indices_batch",&get_morton_indices_batch, "get morton indices batch (CUDA)");
 

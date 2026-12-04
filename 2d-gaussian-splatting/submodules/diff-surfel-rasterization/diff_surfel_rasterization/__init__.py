@@ -77,8 +77,6 @@ class _RasterizeGaussians(torch.autograd.Function):
             raster_settings.campos,
             raster_settings.prefiltered,
             raster_settings.compute_depth_maps,
-            raster_settings.mask_aware_clip,
-            raster_settings.surfel_extents,
             raster_settings.debug,
             raster_settings.cumulative_weight
         )
@@ -172,8 +170,6 @@ class GaussianRasterizationSettings(NamedTuple):
     campos : torch.Tensor
     prefiltered : bool
     compute_depth_maps : bool
-    mask_aware_clip: bool
-    surfel_extents: torch.Tensor
     debug : bool
     cumulative_weight : float
 

@@ -32,14 +32,12 @@ class NGPGUI:
         Args:
             snapshot_path (str): Path to the .msgpack/.ingp snapshot file
         """
-        print(f'Inside init by {time.time() - st}')
         
         parser = build_parser()
         opt = parser.parse_args()
 
         seed_everything(opt.seed)
 
-        #print(opt)
         device= torch.device('cuda')
         if opt.backbone == 'nerf':
             nerf_model = NeRFNetwork(
@@ -60,7 +58,7 @@ class NGPGUI:
                 # decay to 0.1 * init_lr at last iter step
                 #scheduler = lambda optimizer: torch.optim.lr_scheduler.LambdaLR(optimizer, lambda iter: 0.1 ** min(iter / opt.iters, 1))
                 scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda iter: 0.1 ** min(iter / opt.iters, 1))
-            elif opt.data_type in ['mip', '3dfront']:
+            elif opt.data_type == 'mip':
                 optimizer = torch.optim.Adam(nerf_model.get_params(opt.lr), eps=1e-15)
                 scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda iter: 0.1 ** min(iter / opt.iters, 1))
             
@@ -91,9 +89,6 @@ class NGPGUI:
         self.timing = TimingLogger(scene_name=scene_name, log_path=log_path)
         self.testbed.timing = self.timing  # inject into adapter for render-time logging
         self.testbed.timing_record_render = False  # one-shot flag, set before centroid renders
-
-
-        print(f'Finished creating GaussianSplatting object by {time.time() - st}')
         
         # ----─ Resolve absolute path for SAM checkpoint (before any threading) ----─ 
         _my_code_dir = os.path.dirname(os.path.abspath(__file__))
@@ -185,7 +180,7 @@ class NGPGUI:
             if not self.json_object["is_gs"]:
                 self.testbed.hyperparams = {
                     'base_tolerance_multiplier':0.5,
-                    'per_sample_bonus': 0.05,
+                    'per_sample_bonus': 0.2,
                     'max_bonus':1,
                     'percent_covered_threshold':0.3,
                     'depth_range_factor':5,
@@ -332,7 +327,6 @@ class NGPGUI:
         # Mouse state tracking
         self.mouse_loc = np.array([0, 0])
 
-        print(f'Going to Launch UI by {time.time() - st}')
         # Create window and UI
         self.init_ui()
         
@@ -348,7 +342,6 @@ class NGPGUI:
         with dpg.texture_registry(show=False):
                 default_value = np.zeros((self.json_object["height"], self.json_object["width"], self.json_object["channels"]),
                                           dtype=np.float32).flatten()
-                print('reached here1')
                 self.texture_id = dpg.add_raw_texture(
                     width=self.json_object["width"], 
                     height=self.json_object["height"], 
@@ -356,7 +349,6 @@ class NGPGUI:
                     format=dpg.mvFormat_Float_rgba,
                     tag="image"
                 )
-                #print(f"[DEBUG] texture_id dimensions {self.json_object['width']} {self.json_object['height']}")
         
         #Handlers
         with dpg.handler_registry():
@@ -494,7 +486,6 @@ class NGPGUI:
             with self.lock:
                 self.json_object["downscale"] = 1
                 self.need_update = True
-            #print(f"downscale reset to {self.json_object['downscale']} update queued")
         
     def handle_pan_release(self, sender, app_data):
         """Handles the release of the right mouse button"""
@@ -506,8 +497,6 @@ class NGPGUI:
     
     def handle_mouse_drag(self, sender, app_data):
         """Handles left-click drag to adjust yaw & pitch"""
-        #mouse_pos = dpg.get_mouse_pos()
-        #print(f'came insdie handle_mouse_drag ')
         if not dpg.is_item_hovered("NGP Viewer"):
             return
         
@@ -521,7 +510,6 @@ class NGPGUI:
         # =========================================================================
         # MODE 2: CAMERA ROTATION MODE (Toggle State = False)
         # =========================================================================
-        #print(f'self.yaw {self.yaw} self.pitch {self.pitch} before delta')
         
         self.json_object["downscale"] = 0.25
         dx, dy = app_data[1], app_data[2]
@@ -669,10 +657,9 @@ class NGPGUI:
                 'key_tuple': key_tuple
             }
             
-            print(f'centroid_data in add_point_at_coord {c2w_mat}')
             if is_gs:
                 centroid_data['quat'] = key_tuple[0]
-                centroid_data['depth_map']= np.copy(self.tuple_val[2][...,6]) # self.tuple_val[2][...,6] is median depth in the raw_depth_map
+                centroid_data['depth_map']= np.copy(self.tuple_val[2][...,3]) # self.tuple_val[2][...,3] is median depth in the raw_depth_map
             else:
                 centroid_data['yaw'] = key_tuple[0]
                 centroid_data['pitch'] = key_tuple[1]
@@ -735,10 +722,8 @@ class NGPGUI:
 
         else:
             key_tuple = self._generate_key()
-            print(f'key_tuple {key_tuple}')
 
             if key_tuple not in self.segment_data_for_sam:
-                #print(f'img_data range min {img_data.min()} max {img_data.max()}')
                 labeled_pts = {'pos': set(), 'neg': set(), 'proj': set(), 'proj_neg': set()}
                 #Generate and store blended image
                 rgb = img_data[:,:,:3]
@@ -747,7 +732,6 @@ class NGPGUI:
                 background_color = np.ones_like(rgb)  # White background
                 rgb_blended = rgb * alpha + background_color * (1 - alpha)
                 transpose_img = rgb_blended
-                #print(f"transpose_img.shape {transpose_img.shape} min {transpose_img.min()} max {transpose_img.max()} {transpose_img.dtype}")
 
                 self.segment_data_for_sam[key_tuple] = [transpose_img, labeled_pts, self.image_data, self.tuple_val[0], self.tuple_val[1], self.tuple_val[2]] #[rgb_blended_image, points selected, image with pts curated, norm_depth_map, norm_density_map, raw_depth_map]
                 
@@ -773,15 +757,10 @@ class NGPGUI:
                 # Add to negative prompts
                 labeled_pts['neg'].add((x, y))
                 stroke_color = self.json_object["stroke_color_neg"]
-                #print(f"[INFO] Added negative prompt at ({x}, {y})")
             else:
                 #Add to positive prompts
                 labeled_pts['pos'].add((x,y))
                 stroke_color = self.json_object["stroke_color_pos"]
-                #print(f"[INFO] Added positive prompt at ({x}, {y})")
-
-        
-        #print(f'come here x, y {x},{y} depth_map {self.tuple_val[2][y,x]}')
 
         #Use brush manager's brush size
         if self.testbed.is_segment:
@@ -827,7 +806,6 @@ class NGPGUI:
 
         if dpg.is_item_hovered("NGP Viewer") and self.json_object["toggle_state"]:
             image_widget_pos = dpg.get_item_pos("image_widget")
-            #print(f'x y {x} {y}')
             
             x, y = int(self.mouse_loc[0] - image_widget_pos[0]), int(self.mouse_loc[1] - image_widget_pos[1]) #int(x-10), int(y-10) #So, that when pixel is colored there is no out of bounds issue
             print(f'point_select_handler (start stroke) x1 y1 {x} {y}')
@@ -850,10 +828,9 @@ class NGPGUI:
 
         if dpg.is_item_hovered("NGP Viewer") and self.json_object["toggle_state"]:
             image_widget_pos = dpg.get_item_pos("image_widget")
-            #print(f'x y {x} {y}')
             
             x, y = int(self.mouse_loc[0] - image_widget_pos[0]), int(self.mouse_loc[1] - image_widget_pos[1]) #int(x-10), int(y-10) #So, that when pixel is colored there is no out of bounds issue
-            #print(f'x1 y1 {x} {y}')
+
             
             if x > self.json_object["width"] or x < 0 or y > self.json_object["height"] or y < 0:
                 return
@@ -932,8 +909,6 @@ class NGPGUI:
             else:
                 key_tuple = self._generate_key()
                 
-                #print(f'image type in mouse_down {type(self.image_data)} {self.image_data.shape}')
-                #print(type(self.yaw),type(self.pitch),type(self.distance),type(self.center))
                 img_data = self.image_data
                 #img_data = img_data.reshape(self.json_object["height"], self.json_object["width"], self.json_object["channels"])
 
@@ -944,7 +919,7 @@ class NGPGUI:
                 labeled_pts = self.segment_data_for_sam[key_tuple][1]
                 
                 #Combine positive and negative points for search
-                all_points = list(labeled_pts['pos']) + list(labeled_pts['neg']) + list(labeled_pts.get('proj', set()))
+                all_points = list(labeled_pts['pos']) + list(labeled_pts['neg']) + list(labeled_pts.get('proj', set())) + list(labeled_pts.get('proj_neg', set())) 
                 if not all_points:
                     print(f"Point set for this view is empty.")
                     return
@@ -972,6 +947,9 @@ class NGPGUI:
                     elif point_to_remove in labeled_pts.get('proj', set()):
                         labeled_pts['proj'].discard(point_to_remove)
                         print(f"[INFO] Removed backprojected prompt (point_to_remove)")
+                    elif point_to_remove in labeled_pts.get('proj_neg', set()):
+                        labeled_pts['proj_neg'].discard(point_to_remove)
+                        print(f"[INFO] Removed backprojected negative prompt {point_to_remove} from this view only.")
 
                     #Restore image pixels
                     for j in range(-3, 4):
@@ -979,7 +957,6 @@ class NGPGUI:
                             if (x+i) >= self.json_object["width"] or (x+i) < 0 or (y+j) >= self.json_object["height"] or (y+j) < 0:
                                 continue
                             else:
-                                #print("y+j, x+i ",y+j, x+i,y,x)
                                 img_data[y+j,x+i] = self.rgb_img[y+j,x+i]
 
                     # If preview was showing, it's now stale (prompt set changed).
@@ -1113,8 +1090,6 @@ class NGPGUI:
         sam_prev_ms = ev_s.elapsed_time(ev_e) 
         self.timing.record('sam_preview', sam_prev_ms)
         masks = sigmoid(masks)
-    
-        #print(f"[Preview] SAM done in {1000*(time.time()-t0):.0f}ms mask-1 score={scores[1]:.3f}")
         
         self.sam_preview_mask = masks[1].astype(np.float32) # raw Mask 1, already sigmoid'd
         self.sam_preview_active = True
@@ -1309,8 +1284,6 @@ class NGPGUI:
             self.testbed.scale = self.distance
             self.testbed.look_at = self.center
 
-        #print(f'look_at {self.center} ')
-
         self.json_object["render"] = True
         self.need_update = True
     
@@ -1410,7 +1383,7 @@ class NGPGUI:
                 #This function will not project points in centroid mode
                 if not self.json_object["centroid_view"]:
                     dpg.enable_item("use_negative_prompts")
-                    print(f'Before populate_iamge() function')
+                    print(f'Before populate_image() function')
                     self.populate_image()
                 else:
                     #Force disable negative prompts checkbox if NOT in centroid_view
@@ -1418,6 +1391,7 @@ class NGPGUI:
                     dpg.set_value("use_negative_prompts", False)
                     self.json_object["use_negative_prompts"] = False
                     print("[INFO] Negative prompts disabled in centroid view mode.")
+                    self.redrawCentroidMarkers()
             else:
                 new_label = "add points"
                 self.json_object["render"] = True
@@ -1474,6 +1448,35 @@ class NGPGUI:
         
         dpg.set_value("views", generate_val)
         print(f'Number of views populated {counter}')
+
+    def redrawCentroidMarkers(self):
+        """Redraw the centroid markers (and 2DGS anchor boxes) already placed in the current view."""
+        currentKey = self._generate_key()
+        imgData = self.image_data
+        W, H = self.json_object["width"], self.json_object["height"]
+        r = self.brush_manager.brush_size // 2
+        bboxColor = np.array([1.0, 0.5, 0.0, 1.0])  # orange, same as _add_point_at_coord
+        nDrawn = 0
+        for roi in self.roi_centroids:
+            if roi.get('key_tuple') != currentKey:
+                continue
+            cx, cy = roi['pos2d']
+            imgData[max(cy -r, 0):min(cy + r + 1, H), max(cx - r, 0):min(cx + r + 1, W)] = self.json_object["stroke_color_pos"]
+            bbox = roi.get('anchor_bbox')
+            if self.json_object["is_gs"] and bbox is not None:
+                x0, y0, x1, y1 = bbox
+                xs = slice(max(x0, 0), min(x1, W - 1) + 1)
+                ys = slice(max(y0, 0), min(y1, H - 1) + 1)
+                for by in (y0, y1):
+                    if 0 <= by < H:
+                        imgData[by, xs] = bboxColor
+                for bx in (x0, x1):
+                    if 0<= bx < W:
+                        imgData[ys, bx] = bboxColor
+            nDrawn += 1
+        if nDrawn > 0:
+            dpg.set_value("image", imgData.reshape(-1))
+            print(f"[CENTROID] Redrew {nDrawn} centroid markers for this view.")
             
     
     def populate_image(self):
@@ -1496,8 +1499,6 @@ class NGPGUI:
             else:
                 pts_2d = self.testbed.project_user_prompts(self.json_object["width"], self.json_object["height"],
                                                     self.tuple_val[2])
-            
-            print(f'\nImage populated with pts {pts_2d}\n')
             if pts_2d.shape[0] == 0:
                 return
             else:
@@ -1511,7 +1512,6 @@ class NGPGUI:
                 background_color = np.ones_like(rgb)  # White background
                 rgb_blended = rgb * alpha + background_color * (1 - alpha)
                 transpose_img = rgb_blended#.transpose(2,0,1)
-                print(f"transpose_img.shape {transpose_img.shape} min {transpose_img.min()} max {transpose_img.max()} {transpose_img.dtype}")
 
                 self.segment_data_for_sam[key_tuple] = [transpose_img, labeled_pts, self.image_data, self.tuple_val[0], self.tuple_val[1], self.tuple_val[2]] #[rgb_blended_image, points selected, image with pts curated, norm_depth_map, norm_density_map, raw_depth_map]
                 prev_val = dpg.get_value("views")
@@ -1531,7 +1531,6 @@ class NGPGUI:
                             if (x+i) >= self.json_object["width"] or (x+i) < 0 or (y+j) >= self.json_object["height"] or (y+j) < 0:
                                 continue
                             else:
-                                #print("y+j, x+i ",y+j, x+i,y,x)
                                 overlay_img_data[y+j,x+i] = self.json_object["stroke_color_proj"]
                     
                     #Storing the other views projected pts for this view
@@ -1544,11 +1543,6 @@ class NGPGUI:
                 and self.testbed.user_prompts.shape[0] > 0):
 
                 pts_2d_backproj = []
-                '''self.testbed.project_user_prompts_gs(
-                    self.json_object["width"],
-                    self.json_object["height"],
-                    self.tuple_val[2],          # raw depth [H, W, N]
-                )'''
 
                 #also project negative prompts
                 neg_2d_backproj = self.testbed.project_user_negative_prompts_gs(
@@ -1569,21 +1563,6 @@ class NGPGUI:
                     self.tuple_val[2]
                 ]
                 self.activeCentroidKey = key_tuple
-
-                '''if len(pts_2d_backproj) > 0:
-                    print(f"[BACKPROJ] Auto-populating {len(pts_2d_backproj)} points "
-                        f"from previous views into new centroid view")
-                    for idx in range(len(pts_2d_backproj)):
-                        x, y = int(pts_2d_backproj[idx][0]), int(pts_2d_backproj[idx][1])
-                        labeled_pts['proj'].add((x, y))
-
-                        #Draw with projected color
-                        brush_radius = self.brush_manager.brush_size // 2
-                        for j in range(-brush_radius, brush_radius + 1):
-                            for i in range(-brush_radius, brush_radius + 1):
-                                px, py = x + i, y + j
-                                if 0 <= px < self.json_object["width"] and 0 <= py < self.json_object["height"]:
-                                    overlay_img_data[py, px] = self.json_object["stroke_color_proj"]'''
                 
                 if neg_2d_backproj is not None and len(neg_2d_backproj) > 0:
                     print(f"[BACKPROJ] Auto-populating {len(neg_2d_backproj)} negative points")
@@ -1656,7 +1635,6 @@ class NGPGUI:
                             if (x+i) >= self.json_object["width"] or (x+i) < 0 or (y+j) >= self.json_object["height"] or (y+j) < 0:
                                 continue
                             else:
-                                #print("y+j, x+i ",y+j, x+i,y,x)
                                 overlay_img_data[y+j,x+i] = self.json_object["stroke_color_pos"]
 
                 for idx in range(len(pts_2d_neg)):
@@ -1666,7 +1644,6 @@ class NGPGUI:
                             if (x+i) >= self.json_object["width"] or (x+i) < 0 or (y+j) >= self.json_object["height"] or (y+j) < 0:
                                 continue
                             else:
-                                #print("y+j, x+i ",y+j, x+i,y,x)
                                 overlay_img_data[y+j,x+i] = self.json_object["stroke_color_neg"]
             
                 #Draw projected points LAST so green is visible on top
@@ -1780,8 +1757,7 @@ class NGPGUI:
 
             if self.json_object["is_gs"]:
                 # GS:  set precomputed W2C directly, trigger re-render
-                self.testbed.set_fibonacci_view(view_count)    
-                print(f'Fibonacci view set: {view_count}')     
+                self.testbed.set_fibonacci_view(view_count)
                 self.center = self.testbed.gs_cam.center.copy()                                        
                 self.need_update = True
             else:
@@ -1976,32 +1952,6 @@ class NGPGUI:
                 self.centroid_views_for_anchors[anchor_key].append(centroid_view_data)
                 total_centroid_views += 1
 
-            '''anchor_quat = roi['quat']
-            rot = ScipyRotation.from_quat(list(anchor_quat))
-            
-            if z_depth is None:
-                raise ValueError("z_depth is required to set the zoom_distance")
-            
-            r_initial = roi.get('r_initial', self.testbed.gs_cam.radius)
-            zoom_radius = round(r_initial, self.KEY_FLOAT_PRECISION)
-            centroid_c2w = self.testbed.gs_cam.build_pose(rot, target_3d_point[0], zoom_radius=zoom_radius)
-            
-            centroid_key_tuple = tuple([
-                anchor_quat,
-                zoom_radius,
-                tuple(np.round(roi['pos3d'], self.KEY_FLOAT_PRECISION))
-            ])
-
-            centroid_view_data = {
-                'key': centroid_key_tuple,
-                'c2w': centroid_c2w,
-                'anchor_key': anchor_key,
-                'pos3d': roi['pos3d'],
-                'anchor_pos2d': roi['pos2d'],
-                'anchor_quat': anchor_quat
-            }'''
-
-
         # ================================================================
         #  NeRF BRANCH
         # ================================================================
@@ -2026,8 +1976,6 @@ class NGPGUI:
                     roi['pos3d'] = target_3d_point[0] if target_3d_point.ndim > 1 else target_3d_point
                     
                     centroid_c2w = self.testbed.orbit_to_c2w(roi['yaw'], roi['pitch'], zoom_radius, roi['pos3d'])
-                    print(f'new camera position {centroid_c2w[0:3, 3]}')
-                    #self.crop_views.append(c2w)
                     #Create a unique key for this centroid view
                     centroid_key_tuple = tuple([
                         roi['yaw'], roi['pitch'], zoom_radius, tuple(np.round(roi['pos3d'], self.KEY_FLOAT_PRECISION))
@@ -2055,8 +2003,6 @@ class NGPGUI:
         #print(f'Crop views generated, User can select pts in novel views')
         print(f"Generated {total_centroid_views} centroid views across {n_anchors} anchors _ total={total_elapsed:.2f}s (Strategy 2 "
               f"probes={t_s2_elapsed:.2f}s, overhead={total_elapsed - t_s2_elapsed:.2f}s)")
-        #print(f'Anchor view params {self.anchor_views_params}')
-        #print(f'centroid_views_for_anchors {len(self.centroid_views_for_anchors)}')
 
         # --- Initialize State & Update UI ---
         if total_centroid_views > 0:
@@ -2122,32 +2068,11 @@ class NGPGUI:
             return False, None
 
         if centroid_key not in data_dict_to_use:
-            print(f'data_dict_to_use {data_dict_to_use.keys()}')
             print(f"[WARN] No annotation data found for key {centroid_key}. Skipping SAM enqueue.")
             # Maybe create an empty entry if needed? For now, skip.
             return False, centroid_key # Return key even if skipped
         
         mask_prompt_logits = None
-
-        #------ Prepare Mask Prompt Logits if avail -----
-        '''if self.mask_img is not None:
-            print(f"Preparing mask prompt for view {centroid_key}")
-            try:
-                binary_mask_low_res = cv2.resize(
-                    self.mask_img,
-                    (256, 256),
-                    interpolation=cv2.INTER_NEAREST
-                )
-                #Convert binary mask to logit format
-                eps = 1e-6
-                mask_prompt_logits = np.log((binary_mask_low_res + eps) / (1 - binary_mask_low_res + eps))
-                mask_prompt_logits = mask_prompt_logits[np.newaxis, : , :]
-            except Exception as e:
-                print(f"[ERROR] Failed to prepare mask prompt logits: {e}")
-                mask_prompt_logits = None # Fallback to no prompt on error
-            finally:
-                # --- Clear the stored binary mask ---
-                self.current_mask_prompt_binary = None'''
 
         try:
             # --- Trigger Background SAM ---
@@ -2272,7 +2197,7 @@ class NGPGUI:
                 pos_pts = list(self.segment_data_for_sam[finalized_view_id][1].get('pos', set()))
                 neg_pts = list(self.segment_data_for_sam[finalized_view_id][1].get('neg', set()))
                 raw_depth = self.segment_data_for_sam[finalized_view_id][5] # [H, W, N]
-                median_depth = raw_depth[..., 6]
+                median_depth = raw_depth[..., 3]
                 w2c = self.testbed.gs_cam.pose
 
                 if pos_pts:    
@@ -2545,9 +2470,9 @@ class NGPGUI:
 
 
                 for (px, py) in all_positive:
-                    d = data_list[5][py, px, 6] # median depth channel
+                    d = data_list[5][py, px, 3] # median depth channel
                     click_depths.append(d)
-                click_depths.append(data_list[5][self.json_object['height'] // 2, self.json_object['width'] // 2, 6])
+                click_depths.append(data_list[5][self.json_object['height'] // 2, self.json_object['width'] // 2, 3])
                 click_depths = np.array(click_depths)
                 print(f"[GS-Segment] Click depths: min={click_depths.min():.2f}, max={click_depths.max():.2f}, n_points={len(click_depths)}")
                 self.click_depths.append([click_depths.min(), click_depths.max(), current_distance])
@@ -2564,7 +2489,7 @@ class NGPGUI:
                 ev_s = torch.cuda.Event(enable_timing=True)
                 ev_e = torch.cuda.Event(enable_timing=True)
                 sam_mask_gpu = torch.as_tensor(masks[1],            dtype=torch.float32, device=self.testbed.device)
-                depth_med_gpu = torch.as_tensor(data_list[5][:, :, 6], dtype=torch.float32, device=self.testbed.device)
+                depth_med_gpu = torch.as_tensor(data_list[5][:, :, 3], dtype=torch.float32, device=self.testbed.device)
                 click_d_gpu  = torch.as_tensor(click_depths,        dtype=torch.float32, device='cuda')
                 ev_s.record()
                 _, val = multi_click_anchored_bbox_depth_weight(
@@ -2740,7 +2665,6 @@ class NGPGUI:
                     self.testbed.scale = self.distance
                     self.testbed.look_at = self.center
                 
-                print(f'Going inside update_camera in _load_centroid_view center {self.center}')
                 self.json_object['render']= True
                 self.renderReqId += 1          # new pose, new ticket
                 reqId = self.renderReqId
@@ -2886,7 +2810,6 @@ class NGPGUI:
                     servedId = self.renderReqId  # pose request this render serves
 
                 #-----Perform the slow render ---
-                #print(f"\nStarting render with downscale = {current_downscale}")
                 tuple_val = self.testbed.render(
                     width=self.json_object["width"],
                     height=self.json_object["height"],
@@ -2918,9 +2841,6 @@ class NGPGUI:
                 with self.lock:
                     self.json_object["downscale"] = 1
                     self.need_update = True
-                #print(f"SCROLL ENDED: downscale set to 1, update queued.")
-
-
             
             with self.lock:
                 if self.render_buffer:
@@ -2963,5 +2883,4 @@ if __name__ == "__main__":
     renderer.update_camera(None, None)
     renderer.need_update = True
 
-    #print('reached here2')
     renderer.run()

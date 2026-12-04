@@ -66,9 +66,7 @@ namespace FORWARD
 		const float* bg_color,
 		float* out_color,
 		float* out_others,
-		bool compute_depth_maps, //edited by me
-		bool mask_aware_clip,
-		const float4* __restrict__ surfel_extents,
+		bool compute_depth_maps, // DivAS:write the segmentation depth maps
 		const float cumulative_weight); 
 }
 

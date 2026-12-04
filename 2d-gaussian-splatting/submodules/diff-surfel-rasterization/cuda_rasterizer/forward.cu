@@ -270,10 +270,8 @@ renderCUDA(
 	const float* __restrict__ bg_color,
 	float* __restrict__ out_color,
 	float* __restrict__ out_others,
-	bool compute_depth_maps,
-	bool mask_aware_clip,
-	const float4* __restrict__ surfel_extents,  // [N_total]
-	const float cumulative_weight)           
+	bool compute_depth_maps,        // DivAS: write the segmentation depth maps
+	const float cumulative_weight)  // DivAS: weight threshold of depth_max and num_samples
 {
 	// Identify current tile and associated min/max pixel range.
 	auto block = cg::this_thread_block();
@@ -302,9 +300,6 @@ renderCUDA(
 	__shared__ float3 collected_Tv[BLOCK_SIZE];
 	__shared__ float3 collected_Tw[BLOCK_SIZE];
 
-	//Edited by me Segmentation-related
-	__shared__ float4 collected_extents[BLOCK_SIZE];
-
 	// Initialize helper variables
 	float T = 1.0f;
 	uint32_t contributor = 0;
@@ -325,14 +320,12 @@ renderCUDA(
 
 #endif
 
-	//edited by me
-	float dm_depth_min      = 0.0f; // depth of first significant sample
-	float dm_depth_max      = 0.0f; // depth where cumul. alpha >= threshold
-	float dm_depth_mw       = 0.0f; // depth of max-weight sample
-	float dm_depth_expected = 0.0f; // weighted expected depth
-	float dm_num_samples    = 0.0f; // count of samples up to threshold
-	float dm_max_weight     = 0.0f; // running max weight
-	float dm_cumul_alpha    = 0.0f; // helper: tracks 1-T for depth_max gate
+	// DivAS: segmentation depth maps (see DEPTH_MIN_OFFSET in auxiliary.h)
+	float dm_depth_min      = 0.0f; // depth where the ray has absorbed 5% of its radiance
+	float dm_depth_max      = 0.0f; // deepest significant sample before the threshold
+	float dm_num_samples    = 0.0f; // significant samples before the threshold
+	float dm_cumul_weight   = 0.0f; // accumulated blending weight
+	bool  dm_threshold_hit  = false;// set once dm_cumul_weight reaches cumulative_weight
 
 
 	// Iterate over batches until all done or range is complete
@@ -354,11 +347,6 @@ renderCUDA(
 			collected_Tu[block.thread_rank()] = {transMats[9 * coll_id+0], transMats[9 * coll_id+1], transMats[9 * coll_id+2]};
 			collected_Tv[block.thread_rank()] = {transMats[9 * coll_id+3], transMats[9 * coll_id+4], transMats[9 * coll_id+5]};
 			collected_Tw[block.thread_rank()] = {transMats[9 * coll_id+6], transMats[9 * coll_id+7], transMats[9 * coll_id+8]};
-
-			//Edited by me Segmentation-related
-			if(mask_aware_clip)
-				collected_extents[block.thread_rank()] = surfel_extents[coll_id];
-
 		}
 		block.sync();
 
@@ -416,8 +404,8 @@ renderCUDA(
 			}
 
 			float w = alpha * T;
-			// ── NEW: depth-map accumulation (inference only) ───────────
-			//edited by me
+			// --- NEW: depth-map accumulation (inference only) ----------------
+			// DivAS: accumulate the segmentation depth maps (inference only)
 			if (compute_depth_maps)
 			{
 				// dm_depth_min = depth at which the ray first absorbs >5% of its                                                                
@@ -430,33 +418,22 @@ renderCUDA(
 					dm_depth_min = depth;   // = depth_front
 				}
 
-				// 2. max-weight sample
-				if (w > dm_max_weight)
-				{
-					dm_max_weight = w;
-					dm_depth_mw   = depth;
-				}
-
-				// 3. expected depth (same formula as D below, kept separate
-				//    so D's training gradient is untouched)
-				
-
-				// 4. depth_max: depth where cumulative alpha first reaches 75 %
-				//    (mirrors kernel_composite_rays' cumulative_weight logic)
-				dm_cumul_alpha += w;
-				if(dm_depth_expected == 0.0f) // threshold not yet locked
+				// depth_max and num_samples cover the samples up to the one at which the accumulated
+				// weight first reaches cumulative_weight (as in the NeRF composite kernel).
+				dm_cumul_weight += w;
+				if(!dm_threshold_hit) // threshold not yet locked
 				{
 					if (w > 1e-4f){
 						dm_depth_max = fmaxf(dm_depth_max, depth); // running max
 						dm_num_samples += 1.0f;
 					}
-					if (dm_cumul_alpha >= cumulative_weight) {
+					if (dm_cumul_weight >= cumulative_weight) {
 						dm_depth_max = fmaxf(dm_depth_max, depth); // include threshold splat
-						dm_depth_expected = (D + depth * w) / dm_cumul_alpha;
+						dm_threshold_hit = true;
 					}
 				}
 			}
-			// ───────────────────────────────────────────────────────────
+			// --------------------------------------------------------------------------------------------
 
 #if RENDER_AXUTILITY
 			// Render depth distortion map
@@ -476,80 +453,10 @@ renderCUDA(
 			// Render normal map
 			for (int ch=0; ch<3; ch++) N[ch] += normal[ch] * w;
 #endif
-			//edited by me
-			// Mask-aware clip: zero this splat's feature contribution at this pixel
-			// if (u, v) lies outside its asymmetric tangent-space box. Alpha is preserved so back splats stay correctly occluded.
-			float feat_gate = 1.0f;
-			if (mask_aware_clip){
-				const float4 ext = collected_extents[j];   // (u_pos, u_neg, v_pos, v_neg)
-
-				const float max_ext = fmaxf(fmaxf(ext.x, ext.y), fmaxf(ext.z, ext.w));
-
-				// Safety floor: too little signal → no clipping. Below ~1σ the splat
-				// was barely measured (mask was sparse OR splat is too small in pixels);
-				// there's no trustworthy asymmetry to act on.
-				const float MIN_TRUST = 1.0f;     // ~1σ ≈ 33% of full disc
-				if (max_ext < MIN_TRUST) {
-					feat_gate = 1.0f;                                                                                                      
-				} else {
-					// Pure ratios — scale-invariant w.r.t. per-splat saturation level.                                                    
-					const float HIGH = 0.70f * max_ext;   // "this side is strong"                                                           
-					const float LOW  = 0.30f * max_ext;   // "this side is empty"                                                            
-
-					bool clip_u_pos = (ext.y >= HIGH) && (ext.x <= LOW);   
-					bool clip_u_neg = (ext.x >= HIGH) && (ext.y <= LOW);   
-					bool clip_v_pos = (ext.w >= HIGH) && (ext.z <= LOW);   
-					bool clip_v_neg = (ext.z >= HIGH) && (ext.w <= LOW);   
-
-					bool inside = true;   
-					if (clip_u_pos) inside = inside && (s.x <=  ext.x);                                                                    
-					if (clip_u_neg) inside = inside && (s.x >= -ext.y);    
-					if (clip_v_pos) inside = inside && (s.y <=  ext.z);    
-					if (clip_v_neg) inside = inside && (s.y >= -ext.w);
-
-          			feat_gate = inside ? 1.0f : 0.0f;
-				}
-
-
-				// "Side reached full disc" vs "side stayed empty"                                                                           
-				/*const float SAT     = 2.4f;   // a side is well-measured if it got near 3σ                                                   
-				const float WEAK    = 1.0f;   // a side is empty if it stayed below ~1σ                                                      
-				const float MIN_GAP = 1.5f;   // require a clear gap before trusting asymmetry 
-
-				// Clip a side only when the OPPOSITE side saturated AND this side is empty                                                  
-				bool clip_u_pos = (ext.y >= SAT) && (ext.x <= WEAK) && (ext.y - ext.x >=                                                     
-				MIN_GAP);                                                                                                                        
-				bool clip_u_neg = (ext.x >= SAT) && (ext.y <= WEAK) && (ext.x - ext.y >=                                                     
-				MIN_GAP);                     
-				bool clip_v_pos = (ext.w >= SAT) && (ext.z <= WEAK) && (ext.w - ext.z >=                                                     
-				MIN_GAP);                     
-				bool clip_v_neg = (ext.z >= SAT) && (ext.w <= WEAK) && (ext.z - ext.w >=                                                     
-				MIN_GAP);
-
-				bool inside = true;                                        
-				if (clip_u_pos) inside = inside && (s.x <=  ext.x);                                                                          
-				if (clip_u_neg) inside = inside && (s.x >= -ext.y);                                                                          
-				if (clip_v_pos) inside = inside && (s.y <=  ext.z);                                                                          
-				if (clip_v_neg) inside = inside && (s.y >= -ext.w);
-
-				feat_gate = inside ? 1.0f : 0.0f;*/
-
-				/*const bool u_known = (ext.x + ext.y > 1e-4f);
-				const bool v_known = (ext.z + ext.w > 1e-4f);
-
-				if (!u_known && !v_known) {
-					feat_gate = 1.0f;
-				} else {
-					const bool u_in = !u_known || ((s.x <=  ext.x) && (s.x >= -ext.y));
-					const bool v_in = !v_known || ((s.y <=  ext.z) && (s.y >= -ext.w));
-					feat_gate = (u_in && v_in) ? 1.0f : 0.0f;
-				}*/
-			}
-
 
 			// Eq. (3) from 3D Gaussian splatting paper.
 			for (int ch = 0; ch < CHANNELS; ch++)
-				C[ch] += features[collected_id[j] * CHANNELS + ch] * (w * feat_gate); // edited by me C[ch] += features[collected_id[j] * CHANNELS + ch] * w;
+				C[ch] += features[collected_id[j] * CHANNELS + ch] * w;
 			T = test_T;
 
 			// Keep track of last range entry to update this
@@ -578,18 +485,14 @@ renderCUDA(
 		out_others[pix_id + DISTORTION_OFFSET * H * W] = distortion;
 		// out_others[pix_id + MEDIAN_WEIGHT_OFFSET * H * W] = median_weight;
 #endif
-		// ── NEW: write depth maps only during inference ─────────────
-		//edited by me
+		// -- DivAS: write depth maps only during inference -----------------
 		if (compute_depth_maps)
 		{
 			out_others[pix_id + DEPTH_MIN_OFFSET      * H * W] = dm_depth_min;
 			out_others[pix_id + DEPTH_MAX_OFFSET      * H * W] = dm_depth_max;
-			out_others[pix_id + DEPTH_MW_OFFSET       * H * W] = dm_depth_mw;
-			out_others[pix_id + DEPTH_EXPECTED_OFFSET * H * W] = dm_depth_expected;
 			out_others[pix_id + NUM_SAMPLES_OFFSET    * H * W] = dm_num_samples;
-			out_others[pix_id + MAX_WEIGHT_OFFSET     * H * W] = dm_max_weight;
 		}
-		// ────────────────────────────────────────────────────────────
+		// --------------------------------------------------------
 	}
 }
 
@@ -609,9 +512,7 @@ void FORWARD::render(
 	const float* bg_color,
 	float* out_color,
 	float* out_others,
-	bool compute_depth_maps, //edited by me
-	bool mask_aware_clip,
-	const float4* __restrict__ surfel_extents,           // [N_total]
+	bool compute_depth_maps,
 	const float cumulative_weight
 ) 
 {
@@ -630,9 +531,7 @@ void FORWARD::render(
 		bg_color,
 		out_color,
 		out_others,
-		compute_depth_maps, //edited by me
-		mask_aware_clip,
-		surfel_extents,
+		compute_depth_maps,
 		cumulative_weight); 
 }
 

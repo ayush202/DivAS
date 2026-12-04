@@ -248,114 +248,6 @@ def collect_metadata_maps(weights, sigmas, xyzs, rays_o, cam_fwd, cumulative_wei
     return torch.stack([depth_min, depth_max, depth_max_weight , depth_expected, num_samples], dim=-1), density_max_weight, z_depths
     # --- END OF METADATA CALCULATION ---
 
-#Debugging functions
-def print_pixel_logs(ray_indices, weights, rays_t, sigmas, rays_o, rays_d, xyzs, cam_fwd, cascade, bound, grid_size ,**kwargs):
-
-    for key, val in ray_indices.items():
-        weight_sum_debug = 0
-        weighted_depth_debug = 0
-        weighted_z_depth_debug = 0
-        ray_id = key
-        W = kwargs['W']
-        debug_x = int(val % W)
-        debug_y = int(val / W)
-
-        all_rays_t = rays_t[ray_id, :]
-        all_xyzs = rays_o[ray_id].unsqueeze(0) + rays_d[ray_id].unsqueeze(0) * all_rays_t.unsqueeze(1)
-        all_xyzs = all_xyzs.contiguous()
-        voxel_indices_tensor = torch.empty(all_xyzs.shape[0], dtype=torch.int32, device=all_xyzs.device).contiguous()
-        voxel_pos_tensor = torch.empty((all_xyzs.shape[0], 3), dtype=torch.float32, device=all_xyzs.device).contiguous()
-        print(f'ray_indices {ray_indices} xyzs:{all_xyzs.shape} bound {bound} cascade {cascade}')
-
-        raymarching.get_voxel_indices_batch(
-            all_xyzs,
-            cascade,
-            bound,
-            grid_size,
-            voxel_indices_tensor,
-            voxel_pos_tensor
-        )    
-
-        start_acc = False
-        for j in range(weights.shape[-1]):
-            t = rays_t[ray_id, j]
-            sigma = sigmas[ray_id, j]
-            weight = weights[ray_id, j]
-            transmittance = weights[ray_id, j]
-            ray_d = rays_d[ray_id]
-
-            pos = rays_o[ray_id] + t * ray_d
-            voxel_pos = voxel_pos_tensor[j]
-            
-            vec_to_pos = pos - rays_o[ray_id]
-            vec_to_voxel = voxel_pos - rays_o[ray_id]
-            closest_depth_on_ray = torch.dot(vec_to_voxel, ray_d)
-
-            z_depth = torch.sum(vec_to_pos * cam_fwd, dim=-1)
-            depth = weight * t
-
-            if j == 7:
-                print(f'cam_fwd {cam_fwd} rays_o[ray_id {rays_o[ray_id]}]\n\n')
-
-            voxel_idx = voxel_indices_tensor[j].item()
-
-            if not start_acc and weight > 1e-4:
-                start_acc = True
-
-            if start_acc:
-                weighted_depth_debug += depth 
-                weighted_z_depth_debug += weight * z_depth
-            
-            weight_sum_debug += weight
-            #current_avg_weight_depth = weighted_expected_depth_debug / (weight_sum_debug + 1e-6)
-
-
-            print(f"\n[Pixel:[{debug_x}, {debug_y}] | Sample {j:03d}] delta={t:.4f} | voxel_idx {voxel_idx} | pos=[{pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}] | "
-                f"sigma={sigma:.4f} | weight={weight:.4f} | voxel_pos=[{voxel_pos[0]:.4f}, {voxel_pos[1]:.4f}, {voxel_pos[2]:.4f}]"
-                f"T={transmittance:.4f} | weight_sum={weight_sum_debug:.4f} | depth={depth:.4f} | z_depth={z_depth:.4f}|"
-                f"expected_depth={weighted_depth_debug:.4f} | expected_z_depth={weighted_z_depth_debug:.4f}| "
-                f" ray_d=[{ray_d[0]:.4f}, {ray_d[1]:.4f}, {ray_d[2]:.4f}] | vec_to_voxel=[{vec_to_voxel[0]:.4f}, "
-                f"{vec_to_voxel[1]:.4f}, {vec_to_voxel[2]:.4f}] closest_depth_on_ray {closest_depth_on_ray}| \n")
-
-def print_segment_pixel_logs(ray_indices, weights, sigmas, xyzs, rays_o, is_segment_mask, voxel_indices, cam_fwd, cascade, bound ,**kwargs):
-
-    for key, val in ray_indices.items():
-        weight_sum_debug = 0
-        weighted_z_depth_debug = 0
-        ray_id = key
-        W = kwargs['W']
-        debug_x = int(val % W)
-        debug_y = int(val / W)
-
-        all_xyzs = xyzs.contiguous()
-        print(f'ray_indices in segment pixel {ray_indices} xyzs{all_xyzs.shape} bound {bound} cascade {cascade}')    
-
-        start_acc = False
-        for j in range(weights.shape[-1]):
-            sigma = sigmas[ray_id, j]
-            weight = weights[ray_id, j]
-            transmittance = weights[ray_id, j]
-
-            pos = xyzs[ray_id, j]
-            vec_to_pos = pos - rays_o[ray_id]
-            z_depth = torch.sum(vec_to_pos * cam_fwd, dim=-1)
-
-            voxel_idx = voxel_indices[ray_id, j].item()
-
-            if not start_acc and weight > 1e-4:
-                start_acc = True
-
-            if start_acc:
-                weighted_z_depth_debug += weight * z_depth
-            
-            weight_sum_debug += weight
-            current_avg_z_depth = weighted_z_depth_debug / (weight_sum_debug + 1e-6)
-
-
-            print(f"[Pixel:[{debug_x}, {debug_y}] | Sample {j:03d}]| voxel_idx {voxel_idx} | pos=[{pos[0]:.4f}, {pos[1]:.4f}, {pos[2]:.4f}] | "
-                f"sigma={sigma:.4f} | weight={weight:.4f} | T={transmittance:.4f} is_segmented={is_segment_mask[ray_id, j]} | "
-                f"weight_sum={weight_sum_debug:.4f} | depth={z_depth:.4f} | expected_z_depth={current_avg_z_depth:.4f}")
-
 class NeRFRenderer(nn.Module):
     def __init__(self,
                  opt=None,
@@ -452,7 +344,7 @@ class NeRFRenderer(nn.Module):
         self.local_step = 0
     
     def run(self, rays_o, rays_d, num_steps=128, upsample_steps=128, bg_color=None, perturb=False, gui_mode=False,
-            update_proposal=False, ray_indices=None, render_mode=RenderMode.RGB, pose=None, **kwargs):
+            update_proposal=False, render_mode=RenderMode.RGB, pose=None, **kwargs):
         # rays_o, rays_d: [B, N, 3], assumes B == 1
         # bg_color: [3] in range [0, 1]
         #gui_mode: bool, iftrue, use a faster 2-pass render path for real-time interactivity
@@ -726,36 +618,17 @@ class NeRFRenderer(nn.Module):
                     raise ValueError("'pose' matrix is required for true depth at inference.")
                 else:
                     cam_fwd = pose[0, :3, 2].to(dtype).to(device).contiguous() # [3] forward vector of the camera, in world space
-
-                #Debugging purposes
-                red_pixel = kwargs.get('red_pixel', False)
-                if len(ray_indices) > 0:
-                    debug_kwargs = kwargs.copy()
-                    debug_kwargs.pop('bound', None)
                     
-                    if self.render_mode == RenderMode.SEGMENT or self.render_mode == RenderMode.OVERLAY_MASK:
-                        xyzs = xyzs.contiguous()
-                        #print(f'xyzs {xyzs.shape} in debugging')
-                        print_segment_pixel_logs(ray_indices, weights, sigmas, xyzs, rays_o, is_segment_mask, voxel_indices, cam_fwd, self.cascade, self.bound, **debug_kwargs)
-                    else:
-                        print_pixel_logs(ray_indices, weights, rays_t, sigmas, rays_o, rays_d, xyzs, cam_fwd, self.cascade, self.bound, self.grid_size, **debug_kwargs)
-                            
+                if self.render_mode == RenderMode.SEGMENT or self.render_mode == RenderMode.OVERLAY_MASK:
+                    xyzs = xyzs.contiguous()                          
                 
-                depth_range_max, density_max_weight, z_depths = collect_metadata_maps(weights, sigmas, xyzs, rays_o, cam_fwd, \
-                                                                                      self.cumulative_weight)
-
-            
+                depth_range_max, density_max_weight, z_depths = collect_metadata_maps(weights, sigmas, xyzs, rays_o, cam_fwd, self.cumulative_weight)
             
             weights_sum = torch.sum(weights, dim=-1)
             if self.training:
                 depth = torch.sum(weights * rays_t, dim=-1)
             else:
                 depth = torch.sum(weights * z_depths, dim=-1)
-
-            '''print(f'weights {weights.shape} rays_t {rays_t.shape} {sigmas.shape} depth {depth.shape} weights_sum {weights_sum.shape}')
-            print(f'min {weights_sum.min()} max {weights_sum.max()} {weights_sum.mean()}')
-            print(f'depth_min {depth_min.shape} depth_expected {depth_expected.shape} num_samples {num_samples.shape}')
-            print(f'depth_range_max {depth_range_max.shape} prefix {prefix}')'''
 
             # Composite the intermediate features, then pass through view_mlp
             f_image = torch.sum(weights.unsqueeze(-1) * sample_values, dim=-2)
@@ -786,13 +659,6 @@ class NeRFRenderer(nn.Module):
                 significant_segmented_samples = (weights > 1e-4) & is_segment_mask
                 pixel_is_segmented = torch.any(significant_segmented_samples, dim=-1).to(device) #Shape [N]
                 
-                
-                '''# Apply alpha blending where the pixel is segmented
-                image = torch.where(
-                    pixel_is_segmented.unsqueeze(-1), # Expand shape to [N, 1] for broadcasting
-                    image * overlay_alpha + (1 - overlay_alpha) * overlay_color_init.to(image.dtype), # Blend if True
-                    image  # Keep original NeRF color if False
-                )'''
                 binary_mask = torch.where(
                     pixel_is_segmented.unsqueeze(-1),
                     torch.ones_like(image), #White segmented
@@ -820,17 +686,6 @@ class NeRFRenderer(nn.Module):
                 # Use a small epsilon for float comparison safety
                 zero_weight_mask = weights_sum < 1e-4
                 image[zero_weight_mask] = 1
-
-            if not self.training and red_pixel and len(ray_indices) > 0:
-                print(f'images {image.shape} min {image.min()} max {image.max()} ray_indices {ray_indices}')
-                for key, val in ray_indices.items():
-                    #if self.render_mode != RenderMode.SEGMENT:
-                    image[key, 0] = 1
-                    image[key, 1] = 0
-                    image[key, 2] = 0
-                    #else:
-                    #print(f'red_pixel logs : key {key} {image[key]} {weights_sum[key]} {is_segment_mask[key]} voxel_idx {voxel_indices[key]} \n')
-
 
             image = image.view(*prefix, 3)
             depth = depth.view(*prefix)
@@ -1259,44 +1114,15 @@ class NeRFRenderer(nn.Module):
 
             
             if not self.training:
-                debug_flag = kwargs.get('debug_flag', False)
-                if debug_flag:
-                    red_pixel= kwargs.get('red_pixel', False)
-                    debug_x, debug_y = kwargs['debug_x'], kwargs['debug_y']#409, 230
-                
                 INFERENCE_RAY_BATCH = 65536
                 if max_ray_batch < INFERENCE_RAY_BATCH:
                     max_ray_batch = INFERENCE_RAY_BATCH
-                #print(f"[render] inference mode: batching {N} rays with max_ray_batch={INFERENCE_RAY_BATCH}")
-
-           
-            debug_ray_indices = []
-            if debug_flag:
-                H = kwargs['H']
-                W = kwargs['W']
-                if red_pixel:
-                    for j in range(1):#(-3, 4):
-                        for i in range(1):#(-3, 4):
-                            if (debug_x+i) >= W or (debug_x+i) < 0 or (debug_y+j) >= H or (debug_y+j) < 0:
-                                continue
-                            else:
-                                debug_ray_indices.append((debug_y+j) * W + (debug_x+i))
-                else:
-                    debug_ray_indices.append(debug_y * W + debug_x)
 
             for b in range(B):
                 head = 0
                 while head < N:
-                    ray_indices = {}
                     tail = min(head + max_ray_batch, N)
-                    #Setting the ray_indices for whom debugging is enabled
-                    if debug_flag:
-                        for idx in range(len(debug_ray_indices)):
-                            ray_id = debug_ray_indices[idx]
-                            if ray_id >= head and ray_id < tail:
-                                ray_indices[ray_id - head] = ray_id
-
-                    results_ = _run(rays_o[b:b+1, head:tail], rays_d[b:b+1, head:tail], update_proposal=update_proposal, ray_indices=ray_indices, pose=pose, **kwargs)
+                    results_ = _run(rays_o[b:b+1, head:tail], rays_d[b:b+1, head:tail], update_proposal=update_proposal, pose=pose, **kwargs)
                     depth[b:b+1, head:tail] = results_['depth']
                     image[b:b+1, head:tail] = results_['image']
                     mask[b:b+1, head:tail] = results_['mask']
@@ -1454,7 +1280,6 @@ class NeRFRenderer(nn.Module):
         n_elements = self.segmentation_grid.shape[0] * self.segmentation_grid.shape[1]
         consensus_threshold = np.float32(0.5)
         num_voxels_set = torch.zeros(1, dtype=torch.int32, device=device) # to count how many voxels are set
-        max_dist_found = torch.zeros(2, dtype=torch.float32, device=device) # find the maximum dist to consider a voxel
        
         segmentation.mark_segmentation_grid_multi_scale_depth_range(
             n_elements,
@@ -1476,13 +1301,11 @@ class NeRFRenderer(nn.Module):
             focal_lengths_gpu,
             screen_centers_gpu,
             num_voxels_set,
-            max_dist_found,
             hyperparams,
             self.density_thresh,
             consensus_threshold
         )
         print(f'num_voxels_set = {num_voxels_set.cpu().item()}')
-        #print(f'max_dis_found = {max_dist_found[0].cpu().item()}')
 
         # Convert segmentation grid to bitfield
         segmentation.segmentation_grid_to_bitfield(
@@ -1502,22 +1325,4 @@ class NeRFRenderer(nn.Module):
         )
         print(f'segmentation_bitfield_max_pool finished!')
 
-        #Syncing the both bitfields for better rendering
-        '''segmentation.sync_bitfields(
-            self.segmentation_bitfield,
-            self.density_bitfield,
-            *self.segmentation_bitfield.shape
-        )'''
         self.density_bitfield.bitwise_or_(self.segmentation_bitfield)
-        #print('segmentation_bitfield size', *self.segmentation_bitfield.shape,'\n')
-        voxel_idx = 130638
-        grid_idx_first = voxel_idx // (self.grid_size ** 3)
-        grid_idx_second = voxel_idx % (self.grid_size ** 3)
-
-        print(f'\nsegmentation_grid {self.segmentation_grid.shape} density_grid {self.density_grid.shape}\n')
-        print(f'\nsegmentation value for voxel {voxel_idx} {self.segmentation_grid[grid_idx_first, grid_idx_second]} \
-              density value {self.density_grid[grid_idx_first, grid_idx_second]}\n')
-        print(f'\n segmentation {self.segmentation_grid.min()} {self.segmentation_grid.max()} density {self.density_grid.min()} \
-              {self.density_grid.max()} density_thresh {self.density_thresh} mean_density {self.density_grid.mean()}\n')
-        print(f"\nBitfields values for voxel {voxel_idx} density {(self.density_bitfield[voxel_idx // 8] >> (voxel_idx % 8)) & 1} \
-              segmentation {(self.segmentation_bitfield[voxel_idx // 8] >> (voxel_idx % 8)) & 1}\n")

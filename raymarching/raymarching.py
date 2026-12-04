@@ -280,14 +280,15 @@ class _composite_rays_train(Function):
         grad_image = grad_image.contiguous()
 
         sigmas, rgbs, deltas, rays, weights_sum, depth, image = ctx.saved_tensors
-        M, N, T_thresh, D = ctx.dims
-   
+        M, N, T_thresh = ctx.dims
+
         grad_sigmas = torch.zeros_like(sigmas)
         grad_rgbs = torch.zeros_like(rgbs)
-        
+
+        # The kernel still takes the old DINO feature size D but does not use it, so pass 0.
         _backend.composite_rays_train_backward(grad_weights_sum, grad_image,
                                                 sigmas, rgbs, deltas, rays, weights_sum, image,
-                                                M, N, T_thresh, D,
+                                                M, N, T_thresh, 0,
                                                 grad_sigmas, grad_rgbs)
         
         return grad_sigmas, grad_rgbs, None, None, None
@@ -391,21 +392,9 @@ class _composite_rays(Function):
             segmentation_bitfield = torch.empty(0, 0, dtype=torch.uint8, device=sigmas.device)
         
         density_scale = 1.0 / mean_density
-        #Debugging purposes
-        resolution_gpu = torch.from_numpy(np.array([1008, 756], dtype=np.int32)).to(sigmas.device)
-        focal_lengths_gpu = torch.from_numpy(np.array([831.7903, 823.6992], dtype=np.float32)).to(sigmas.device)
-        cams_gpu = torch.from_numpy(np.array([[[ 0.9964, -0.0000, -0.0845],
-         [-0.0140, -0.9862, -0.1647],
-         [-0.0834,  0.1653, -0.9827],
-         [ 0.0558, -0.1107,  0.6581]]], dtype=np.float32)).to(sigmas.device).contiguous()
-
-        screen_centers_gpu = torch.from_numpy(np.array([0.5032, 0.4867], dtype=np.float32)).to(sigmas.device)
-        debug_x, debug_y = 686, 368#507, 485#530, 417#414, 340#414, 340#348, 443#516, 365#515, 357#686, 368#493, 324
 
         _backend.composite_rays(n_alive, n_step, T_thresh, grid_size, rays_alive, rays_t, sigmas, rgbs, deltas, weights_sum, depth, image, depth_range_max, depth_dim, binary_mask, density, 
-                                render_mode.value, cam_fwd, rays_o, rays_d, render_segment, C, bound, render_alpha, debug_x, debug_y,
-                                density_scale, cumulative_weight, segmentation_bitfield, #Debug params
-                                resolution_gpu, focal_lengths_gpu, cams_gpu, screen_centers_gpu)
+                                render_mode.value, cam_fwd, rays_o, rays_d, render_segment, C, bound, render_alpha, density_scale, cumulative_weight, segmentation_bitfield)
         return tuple()
 
 
@@ -435,8 +424,6 @@ class _is_voxel_segmented_batch(Function):
         is_segmented_mask = is_segmented_mask.view(-1)
         voxel_indices = voxel_indices.view(-1)
 
-        #print(f'Going inside is_voxel_segmented_batch  C {C} bound {bound}')
-
         _backend.is_voxel_segmented_batch(n_elements, xyzs, segmentation_bitfield, C, bound, grid_size, is_segmented_mask, voxel_indices)
 
         xyzs = xyzs.view(*prefix, 3)
@@ -447,32 +434,6 @@ class _is_voxel_segmented_batch(Function):
 
 
 is_voxel_segmented_batch = _is_voxel_segmented_batch.apply
-
-class _get_voxel_indices_batch(Function):
-    @staticmethod
-    @custom_fwd(cast_inputs=torch.float32)
-    def forward(ctx, xyzs, C, bound, grid_size, voxel_indices, voxel_pos):
-        """  get_voxel_indices_batch function. (for debugging)
-        Args:
-            xyzs: float, [N, 3] coordinates whose voxel_indices to be computed
-            C: int, number of cascades in segmentation bitfield
-            bound: int, range in wich scene is defined
-            grid_size: int, size of the density grid
-            
-            
-        In-place Outputs:
-            voxel_indices: int32, [N], voxel indices cooresponding to each 3D coordinate
-            voxel_pos: float32, [N, 3], voxel positions corresponding to each 3D coordinate
-        """
-        
-        n_elements = xyzs.shape[0]
-
-        _backend.get_voxel_indices_batch(n_elements, xyzs, C, bound, grid_size, voxel_indices, voxel_pos)
-
-        return tuple()
-
-
-get_voxel_indices_batch = _get_voxel_indices_batch.apply
 
 class _get_mip_from_pos_batch(Function):
     @staticmethod

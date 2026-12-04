@@ -363,7 +363,7 @@ def run_nerf_evaluation(opt):
             cv2.imwrite(output_path, out)
             print(f"Saved mask: {output_path}")
     
-    elif train_opt.data_type in ['mip', '3dfront']:
+    elif train_opt.data_type == 'mip':
         print(f'inside mip dataset evaluation')
         mip_dataset = NeRFDataset(train_opt, device=device, type='val')
         
@@ -700,7 +700,7 @@ if __name__ == '__main__':
 
     #Additional argument params
     parser.add_argument('--mask_threshold', type=float, default=0.1,      
-                          help="Threshold for binary mask (0.1 for NeRF, 0.5 for GS recommended)")
+                          help="Per-pixel threshold on the rendered mask (0.1 for both NeRF and 2DGS, as in the paper)")
     parser.add_argument('--seg_checkpoint', type=str, default=None,
                           help="Path to a segmentation .pt to evaluate. "
                                "Defaults to <workspace>/checkpoints/segmentation_data.pt")                                                       

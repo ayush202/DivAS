@@ -89,15 +89,11 @@ void composite_rays(const uint32_t n_alive, const uint32_t n_step, const float T
     at::Tensor& rays_t, at::Tensor& sigmas, at::Tensor& rgbs, at::Tensor& deltas, at::Tensor& weights_sum, 
     at::Tensor& depth, at::Tensor& image, at::Tensor& depth_range_max, const int depth_dim, at::Tensor& binary_mask, at::Tensor& density, const int render_mode, 
     const at::Tensor& cam_fwd, const at::Tensor& rays_o, const at::Tensor& rays_d, 
-    const bool render_segment, const uint32_t C, const uint32_t bound, const float render_alpha, const int debug_x, const int debug_y, 
-    const float density_scale, const float cumulative_weight, const at::Tensor& segmentation_bitfield,
-//Debug params
-    const at::Tensor& resolution, const at::Tensor& focal_lengths, const at::Tensor& cams, const at::Tensor& screen_centers);
+    const bool render_segment, const uint32_t C, const uint32_t bound, const float render_alpha, 
+    const float density_scale, const float cumulative_weight, const at::Tensor& segmentation_bitfield);
 
 void is_voxel_segmented_batch(const uint32_t n_elements, const at::Tensor& xyzs , const at::Tensor& segmentation_bitfield, const int C, const int bound, const uint32_t grid_size, 
      at::Tensor& is_segmented_mask, at::Tensor& voxel_indices
 );
-void get_voxel_indices_batch(const uint32_t n_elements, const at::Tensor& xyzs, const int C, const int bound, const uint32_t grid_size, at::Tensor& voxel_indices,
-at::Tensor& voxel_pos);
 void get_mip_from_pos_batch(const uint32_t n_elements, const at::Tensor& xyzs, const uint32_t C,  at::Tensor& mips);
 void get_morton_indices_batch(const uint32_t n_elements, const at::Tensor& xyzs, const at::Tensor& mips, const uint32_t C, const int bound, const uint32_t grid_size, at::Tensor& grid_indices);

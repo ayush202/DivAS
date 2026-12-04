@@ -113,30 +113,6 @@ struct SurfelGeo{
 // Default abstention threshold: angle(ray, normal) > 60° → cos < 0.5
 static constexpr float MIN_COS_GRAZE_DEFAULT = 0.5f;
 
-
-void mark_segmentation_grid_multi_scale(
-    const uint32_t n_elements,
-    const uint32_t n_masks, 
-    const uint32_t  spp, 
-    const uint32_t bound,
-    const uint32_t grid_size,
-    const at::Tensor& masks, 
-    const at::Tensor& depths, 
-    at::Tensor& segmentation_grid, 
-    const at::Tensor& density_grid,
-    const at::Tensor& scales, 
-    const at::Tensor& resolution, 
-    const at::Tensor& cams, 
-    const float min_near, 
-    const at::Tensor& focal_lengths, 
-    const at::Tensor& screen_centers, 
-    const int debug_x,
-    const int debug_y,
-    at::Tensor& num_voxels_set, 
-    at::Tensor& max_dist_found,
-    const float density_thresh,
-    const float threshold_distance, const float consensus_threshold);
-
 void mark_segmentation_grid_multi_scale_depth_range(
     const uint32_t n_elements,
     const uint32_t n_masks, 
@@ -156,11 +132,8 @@ void mark_segmentation_grid_multi_scale_depth_range(
     const bool simple_norm,
     const float min_near, 
     const at::Tensor& focal_lengths, 
-    const at::Tensor& screen_centers, 
-    const int debug_x,
-    const int debug_y,
-    at::Tensor& num_voxels_set, 
-    at::Tensor& max_dist_found,
+    const at::Tensor& screen_centers,
+    at::Tensor& num_voxels_set,
     const float density_thresh,
     const float thin_structure_density_thresh,
     const float consensus_threshold,
@@ -168,34 +141,31 @@ void mark_segmentation_grid_multi_scale_depth_range(
     const float percent_covered_threshold,
     const float depth_range_factor);
 
- void mark_segmentation_grid_gs(                                                                                                  
+ void mark_segmentation_grid_gs(    
     const uint32_t n_elements,
     const uint32_t n_active,
-    const at::Tensor& active_idx,                                                                                              
-    const uint32_t n_masks,                                                                                                      
-    const uint32_t m_masks,                                                                                                      
-    const uint32_t spp,                                                                                                          
-    const uint32_t bound,                                                                                                        
-    const uint32_t grid_size,                                                                                                    
-    const at::Tensor& masks,                                                                                                     
-    const at::Tensor& bg_masks,                                                                                                  
+    const at::Tensor& active_idx,
+    const uint32_t n_masks,   
+    const uint32_t m_masks,   
+    const uint32_t spp,  
+    const uint32_t bound,
+    const uint32_t grid_size,
+    const at::Tensor& masks,
+    const at::Tensor& bg_masks,    
     const at::Tensor& depths,
     const at::Tensor& integral_num_samples,
     const at::Tensor& integral_num_samples_sq,
     const at::Tensor& click_depths,
-    const int depth_dim,                                                                                                         
-    at::Tensor& segmentation_grid_active,                                                                                               
-    const at::Tensor& density_grid_active,                                                                                              
-    const at::Tensor& scales,                                                                                                    
-    const at::Tensor& resolution,                                                                                                
-    const at::Tensor& cams,                                                                                                      
-    const float min_near,                                                                                                        
-    const at::Tensor& focal_lengths,                                                                                             
-    const at::Tensor& screen_centers,                                                                                            
-    const int debug_x,                                                                                                           
-    const int debug_y,                                                                                                           
+    const int depth_dim, 
+    at::Tensor& segmentation_grid_active, 
+    const at::Tensor& density_grid_active,
+    const at::Tensor& scales, 
+    const at::Tensor& resolution,  
+    const at::Tensor& cams,   
+    const float min_near,
+    const at::Tensor& focal_lengths, 
+    const at::Tensor& screen_centers,    
     at::Tensor& num_voxels_set,
-    at::Tensor& max_dist_found,
     const float density_thresh,
     const float thin_structure_density_thresh,
     const float consensus_threshold,
@@ -212,7 +182,7 @@ void segmentation_grid_to_bitfield(
     const uint32_t nonzero_elements,
     const float consensus_threshold);
 
-void active_to_bitfield(                                        
+void active_to_bitfield(
     const at::Tensor& active_idx,
     const at::Tensor& active_values,
     const float threshold,
@@ -224,33 +194,6 @@ void segmentation_bitfield_max_pool(
     const uint32_t nonzero_elements,
     const uint32_t grid_size,
     const uint32_t num_levels
-);
-
-void sync_bitfields(
-    const at::Tensor& segmentation_bitfield,
-    at::Tensor& density_bitfield,
-    const uint32_t n_elements
-);
-
-void surfel_footprint_coverage(
-    const uint32_t n_segmented,
-    const uint32_t n_masks,
-    const at::Tensor& positions,
-    const at::Tensor& scales,
-    const at::Tensor& quaternions,
-    const at::Tensor& masks,
-    const at::Tensor& depths,
-    const int depth_dim,
-    const at::Tensor& cams,
-    const at::Tensor& resolution,
-    const at::Tensor& focal_lengths,
-    const at::Tensor& screen_centers,
-    const float mask_threshold,
-    at::Tensor& coverage_scores,
-    at::Tensor& gaussians_view_2,
-    const at::Tensor& global_indices,
-    const at::Tensor& voxel_view_mask,
-    const at::Tensor& voxel_indices 
 );
 
 void surfel_footprint_coverage_gather(
@@ -277,42 +220,4 @@ void surfel_footprint_coverage_gather(
     const at::Tensor& global_indices,
     const at::Tensor& voxel_view_mask,
     const at::Tensor& voxel_indices
-);
-
-void build_background_candidates(                                                                                                
-    const uint32_t n_elements,                // grid_size^3                                                                     
-    const uint32_t n_masks,                   // number of foreground views                                                      
-    const uint32_t bound,                     // scene half-extent                                                               
-    const uint32_t grid_size,                 // e.g. 1024                                                                       
-    const at::Tensor& density_grid,           // [n_elements] float                                                              
-    const at::Tensor& segmentation_grid,      // [n_elements] float (from mark kernel)                                           
-    const at::Tensor& normalized_depth,       // [n_masks, H, W] float, from helper.py:258                                       
-    const at::Tensor& cams,                   // [n_masks, 4, 3] float (c2w transposed, pre-shifted)                             
-    const at::Tensor& resolution,             // [1, 2] int32  {W, H}                                                            
-    const at::Tensor& focal_lengths,          // [1, 2] float  {fx, fy}                                                          
-    const at::Tensor& screen_centers,         // [1, 2] float  {0.5, 0.5}                                                        
-    const float density_thresh,               // same as mark kernel
-    const float consensus_threshold,                                                             
-    const float nd_low,                       // 0.0                                                                             
-    const float nd_high,                      // 0.2           
-    at::Tensor& cand_voxel_idx,               // [capacity] int32, preallocated                                                  
-    at::Tensor& cand_view_mask,               // [capacity] int32 (reinterpret as uint32)                                        
-    at::Tensor& cand_counter              // [1] int32, zero-initialized
-);
-
-void add_background_splats(
-    const uint32_t n_splats,
-    const uint32_t n_elements,
-    const uint32_t bound,
-    const uint32_t grid_size,
-    const at::Tensor& positions,
-    const at::Tensor& scales,
-    const at::Tensor& quaternions,
-    const at::Tensor& voxel_indices,
-    const at::Tensor& cand_voxel_idx,
-    const at::Tensor& seg_bitfield,
-    const float voxel_size,
-    const at::Tensor& global_indices,
-    at::Tensor& out_splat_mask,
-    at::Tensor& cand_bf_scratch
 );

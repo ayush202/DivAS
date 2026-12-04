@@ -27,14 +27,10 @@
 #define DISTORTION_OFFSET 6
 // #define MEDIAN_WEIGHT_OFFSET 7
 
-// ── New depth-map offsets (inference-only) ────────────────────
-//edited by me
-#define DEPTH_MIN_OFFSET      7   // depth of first significant sample
-#define DEPTH_MAX_OFFSET      8   // depth where cumulative weight ≥ threshold
-#define DEPTH_MW_OFFSET       9   // depth of max-weight sample
-#define DEPTH_EXPECTED_OFFSET 10  // weighted expected depth
-#define NUM_SAMPLES_OFFSET    11  // sample count up to threshold
-#define MAX_WEIGHT_OFFSET     12  // maximum per-sample weight
+//----- New depth-map offsets (inference-only) -----------------------------------------
+#define DEPTH_MIN_OFFSET      7   // depth where the ray has absorbed 5% of its radiance (front surface)
+#define DEPTH_MAX_OFFSET      8   // deepest significant sample before the cumulative weight reaches the threshold
+#define NUM_SAMPLES_OFFSET    9  // number of significant samples before the threshold
 
 // distortion helper macros
 #define BACKFACE_CULL 1

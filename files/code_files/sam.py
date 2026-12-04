@@ -1,11 +1,13 @@
 import torch
 import numpy as np
 import cv2
+import os
 from segment_anything import SamPredictor, sam_model_registry
 
 class Sam_predictor:
     def __init__(self, device, checkpoint_path=None):
-        sam_checkpoint = checkpoint_path if checkpoint_path is not None else "./dependencies/sam_ckpt/sam_vit_h_4b8939.pth"
+        defaultCkpt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../sam_ckpt/sam_vit_h_4b8939.pth")
+        sam_checkpoint = checkpoint_path if checkpoint_path is not None else os.path.abspath(defaultCkpt)
         model_type = "vit_h"
 
         # Load SAM model

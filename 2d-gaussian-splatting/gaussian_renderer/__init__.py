@@ -16,8 +16,7 @@ from scene.gaussian_model import GaussianModel
 from utils.sh_utils import eval_sh
 from utils.point_utils import depth_to_normal
 
-def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, override_color = None, compute_depth_maps = False,
-           mask_aware_clip=False, surfel_extents=None):
+def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, override_color = None, compute_depth_maps = False):
     """
     Render the scene. 
     
@@ -31,14 +30,9 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
     except:
         pass
 
-    if surfel_extents is None:
-        surfel_extents = torch.empty(0, 4, dtype=torch.float32, device="cuda")
-
     # Set up rasterization configuration
     tanfovx = math.tan(viewpoint_camera.FoVx * 0.5)
     tanfovy = math.tan(viewpoint_camera.FoVy * 0.5)
-
-    #print(f'Inside gaussian_renderer init render fucntion cumulative_weight:{pipe.cumulative_weight}')
 
     raster_settings = GaussianRasterizationSettings(
         image_height=int(viewpoint_camera.image_height),
@@ -53,8 +47,6 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
         campos=viewpoint_camera.camera_center,
         prefiltered=False,
         compute_depth_maps=compute_depth_maps,
-        mask_aware_clip=mask_aware_clip,
-        surfel_extents=surfel_extents,
         debug=False,
         cumulative_weight=pipe.cumulative_weight
         # pipe.debug
@@ -144,13 +136,9 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
     # get depth distortion map
     render_dist = allmap[6:7]
 
-    #get depth_range_max
-    render_depth_range_max = allmap[7:13]
-    # Concatenate median depth as the last channel
-    render_depth_range_max = torch.cat(
-        [render_depth_range_max, render_depth_median],
-        dim=0
-    )
+    # DivAS: segmentation depth maps [4, H, W] = (depth_min, depth_max, num_samples, median depth).
+    # The first three are zero unless compute_depth_maps is set.
+    render_depth_range_max = torch.cat([allmap[7:10], render_depth_median],dim=0)
 
     # psedo surface attributes
     # surf depth is either median or expected by setting depth_ratio to 1 or 0

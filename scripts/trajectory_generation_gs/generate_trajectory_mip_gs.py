@@ -16,9 +16,8 @@ import json
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GS_PATH = os.path.abspath(os.path.join(HERE, "../../../2d-gaussian-splatting"))
-if GS_PATH not in sys.path:
-    sys.path.insert(0, GS_PATH)
+from files.gsroot import addGsToPath
+addGsToPath()
 
 from argparse import ArgumentParser
 from arguments import ModelParams, PipelineParams, get_combined_args

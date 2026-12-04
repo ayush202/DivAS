@@ -1,24 +1,12 @@
 import json
-import orjson
 import os
 import numpy as np
-import seaborn as sns
-import matplotlib.pyplot as plt
-import ast
-import threading
 import torch
-import math
-import dearpygui.dearpygui as dpg
-from collections import defaultdict, deque
 
 from PIL import Image
-from scipy.signal import find_peaks
-from scipy import stats
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
 
-from matplotlib.colors import LinearSegmentedColormap
-import matplotlib.patches as mpatches
 import argparse
 import time
 
@@ -621,7 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument('--dt_gamma', type=float, default=1/128, help="dt_gamma (>=0) for adaptive ray marching. set to 0 to disable, >0 to accelerate rendering (but usually with worse quality)")
         parser.add_argument('--min_near', type=float, default=0.2, help="minimum near distance for camera")
         parser.add_argument('--downscale', type=int, default=1,help="downscale training images")
-        parser.add_argument("--data_type", type=str, default='llff', choices=['mip', 'llff', '3dfront'])
+        parser.add_argument("--data_type", type=str, default='llff', choices=['mip', 'llff'])
         parser.add_argument('--enable_cam_center', action='store_true',
                         help="use camera center instead of sparse point center (colmap dataset only)")
         parser.add_argument('--density_thresh', type=float, default=10, help="threshold for density grid to be occupied")

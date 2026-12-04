@@ -145,7 +145,7 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, test_split_json=""):
     cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, images_folder=os.path.join(path, reading_dir))
     cam_infos = sorted(cam_infos_unsorted.copy(), key = lambda x : x.image_name)
 
-    #edited by me
+    # DivAS: hold out the views listed in test_split_json instead of every llffhold-th view.
     if test_split_json and test_split_json != "":
         custom_json_path = os.path.join(path, test_split_json)
         print(f"Loading custom test split from {custom_json_path}")
@@ -153,6 +153,10 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, test_split_json=""):
         with open(custom_json_path, "r") as f:
             test_view_list = set(json.load(f)["test_view_list"])
         
+        missing = sorted(test_view_list - {cam_info.image_name for cam_info in cam_infos})
+        if missing:
+            raise ValueError(f"{custom_json_path} lists views that the scene does not contain: {missing}")
+
         train_cam_infos = []
         test_cam_infos = []
 

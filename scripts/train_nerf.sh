@@ -1,48 +1,47 @@
 #! /bin/bash
+# Train the NeRF backbone on one scene. Run from the repository root: bash scripts/train_nerf.sh
 
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/fox --workspace trial_nerf_fox -O
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=1 python main_nerf.py data/nerf_synthetic/lego --workspace trial_nerf_lego -O --bound 1 --scale 0.8 --dt_gamma 0
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=1 python main_nerf.py data/nerf_synthetic/lego --workspace trial_nerf_lego_emap -O --bound 1 --scale 0.8 --dt_gamma 0 --error_map
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/TanksAndTemple/Barn --workspace trial_nerf_barn -O --bound 1.0 --scale 0.33 --dt_gamma 0
+# ---------------- User settings ----------------
+DATA_TYPE="mip"       # llff (forward-facing LLFF scenes) or mip (Mip-NeRF 360 scenes)
+LLFF_BOUND=32           # llff only, the scene's --aabb_scale. {fern: 2, fortress: 4, horns: 8, orchids: 4, trex: 32}
 
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/firekeeper --workspace trial_nerf_firekeeper_bg_32 -O --bound 1.0 --scale 0.33 --bg_radius 32 #--gui #--test
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/garden --workspace trial_nerf_garden_bound_16 --cuda_ray --fp16 --bound 16.0 --scale 0.33 #--gui --test
+EXPERIMENT_FOLDER="experiments/360_scenes/garden/exp_1"
+DATASET_FOLDER_ROOT="../datasets/360_scenes"
+DATASET_SCENE="garden"                  # LLFF: the <scene>1 folder from the README pre-processing
+TEST_VIEWS="example_test_views.json"   # held-out views in the scene folder, never used for training
+# -----------------------------------------------
 
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/vasedeck --workspace trial_nerf_vasedeck -O --bound 4.0 --scale 0.33 #--gui #--test
-#OMP_NUM_THREADS=8 CUDA_VISIBLE_DEVICES=2 python main_nerf.py data/vasedeck --workspace trial_nerf_vasedeck_bg_32 -O --bound 4.0 --scale 0.33 --bg_radius 32 #--gui #--test
-
-EXPERIMENT_FOLDER="experiments/fern/exp_2"
-DATASET_FOLDER_ROOT="../datasets/nerf_llff_data"
-DATASET_SCENE="fern"
 INSTASEG_DATA_PATH="${DATASET_FOLDER_ROOT}/${DATASET_SCENE}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The data type decides which hash grid encoder is loaded and which scene flags are used.
+case "${DATA_TYPE}" in
+    llff)
+        ENCODER_DIR="LLFF_encoder"
+        DATA_FLAGS=(--data_type llff --bound ${LLFF_BOUND} --downscale 1 --cuda_ray --fp16 --iters 25000)
+        ;;
+    mip)
+        ENCODER_DIR="MIP_encoder"
+        # --enable_cam_center is needed for advanced pose normalization
+        DATA_FLAGS=(--data_type mip --contract --bound 128 --downscale 4 --enable_cam_center --iters 20000)
+        ;;
+    *)
+        echo "Unknown DATA_TYPE '${DATA_TYPE}'. Set it to llff or mip at the top of this script."
+        exit 1
+        ;;
+esac
+
+# Repository root makes `files.*` importable. The encoder folder (first on the path) provides the
+# gridencoder wrapper and its prebuilt kernel, so both variants must be built once (see README).
+export PYTHONPATH="${REPO_ROOT}/${ENCODER_DIR}:${REPO_ROOT}/${ENCODER_DIR}/gridencoder:${REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
+
+mkdir -p "${EXPERIMENT_FOLDER}"
+./scripts/gpu_logger.sh "${EXPERIMENT_FOLDER}" &  # Run in background
+PID=$!                                            # Save Process ID
 
 OMP_NUM_THREADS=16 CUDA_VISIBLE_DEVICES=0 python main_nerf.py ${INSTASEG_DATA_PATH} \
 --workspace ${EXPERIMENT_FOLDER} \
---test_view_path "${INSTASEG_DATA_PATH}/example_test_views.json" \
---bound 2 \
---iters 20000 \
---data_type llff \
---downscale 1 \
---cuda_ray \
---fp16 \
+--test_view_path "${INSTASEG_DATA_PATH}/${TEST_VIEWS}" \
+"${DATA_FLAGS[@]}"
 
-
-
-
-#MIP Configs
-#--contract \
-#--data_type mip \
-#--downscale 4 \
-#--bound 128 \
-#--enable_cam_center \ needed if going for advance pose normalization
-
-#LLFF Configs
-#--cuda_ray \
-#--fp16 \
-#--bound 32 \
-#--data_type llff \
-#--downscale 1 \
-#
-
-#For mip iters is 20k, llff iters is 25K, 3d-front it is 4k
-#Bounds; {trex: 32, fern: 2, fortress: 4, orchids: 4,}
+kill $PID                                         # Stop logging when training finishes

@@ -35,9 +35,7 @@ RasterizeGaussiansCUDA(
 	const int degree,
 	const torch::Tensor& campos,
 	const bool prefiltered,
-	const bool compute_depth_maps,  //edited by me
-	const bool mask_aware_clip,
-	const torch::Tensor& surfel_extents,
+	const bool compute_depth_maps,  // DivAS:write the segmentation depth maps
 	const bool debug,
 	const float cumulative_weight);
 

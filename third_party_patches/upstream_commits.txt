@@ -1,4 +1,0 @@
-2d-gaussian-splatting       https://github.com/hbb1/2d-gaussian-splatting      335ad612f2e783a4e57b9cbc4d1e167bd599fc98
-diff-surfel-rasterization   https://github.com/hbb1/diff-surfel-rasterization  e0ed0207b3e0669960cfad70852200a4a5847f61
-simple-knn                  https://gitlab.inria.fr/bkerbl/simple-knn         f155ec04131cb579f53443a06879d37115f4612f
-glm                         https://github.com/g-truc/glm                     5c46b9c07008ae65cb81ab79cd677ecc1934b903

@@ -64,7 +64,7 @@ def get_encoder(encoding, input_dim=3,
         from gridencoder import GridEncoder
         encoder = GridEncoder(input_dim=input_dim, num_levels=num_levels, level_dim=level_dim, base_resolution=base_resolution, log2_hashmap_size=log2_hashmap_size, desired_resolution=desired_resolution, gridtype='hash', align_corners=align_corners)
     
-    #edited by me
+    #DivAS:NeRF backbone
     elif encoding =='pyhashgrid':
         from lib import MultiResHashGrid
         encoder = MultiResHashGrid(dim=input_dim, n_levels=num_levels, n_features_per_level=level_dim, log2_hashmap_size=log2_hashmap_size, base_resolution=base_resolution, finest_resolution=desired_resolution, is_fp16=is_fp16)

@@ -1,3 +1,6 @@
+# Parts of this file (the Mip-NeRF 360 loader _load_mip_dataset, center_poses and the held-out
+# view split) are adapted from SANeRF-HQ (https://github.com/lyclyc52/SANeRF-HQ, Apache-2.0),
+# which builds on torch-ngp (MIT). Modified for DivAS. See LICENSE, item 6.
 import os
 import cv2
 import glob
@@ -6,7 +9,6 @@ from cv2 import transform
 import tqdm
 import time
 import numpy as np
-from scipy.spatial.transform import Slerp, Rotation
 
 import trimesh
 
@@ -15,6 +17,14 @@ from torch.utils.data import DataLoader
 
 from .utils import get_rays
 from .colmap_utils import *
+
+
+def checkTestViews(listedViews, sceneViews, testViewPath):
+    """Stop if a listed test view is not in the scene, so that no test view can end up in the training set."""
+    missing = sorted(set(listedViews) - set(sceneViews))
+    if missing:
+        raise ValueError(f'[NeRFDataset] {testViewPath} lists views that the scene does not contain: {missing}. '
+                         f'Check that the image names match the original file names (see scripts/process_llff_data.py).')
 
 
 # ref: https://github.com/NVlabs/instant-ngp/blob/b76004c8cf478880227401ae763be4c02f80b62f/include/neural-graphics-primitives/nerf_loader.h#L50
@@ -144,12 +154,14 @@ def rand_poses(size, device, radius=1, theta_range=[np.pi/3, 2*np.pi/3], phi_ran
 
 
 class NeRFDataset:
-    def __init__(self, opt, device, type='train', downscale=1, n_test=10):
+    def __init__(self, opt, device, type='train', downscale=1):
         super().__init__()
         
         self.opt = opt
         self.device = device
-        self.type = type # train, val, test, traingui
+        if type not in ('train', 'val', 'traingui'):
+            raise ValueError(f"[NeRFDataset] Unknown split '{type}'. Use train, val or traingui.")
+        self.type = type # train, val or traingui (camera poses only, for the GUI)
         self.downscale = opt.downscale
         self.offset = opt.offset
         self.root_path = opt.path
@@ -159,7 +171,7 @@ class NeRFDataset:
         self.bound = opt.bound # bounding box half length, also used as the radius to random sample poses.
         self.fp16 = opt.fp16 # if preload, load into fp16.
 
-        self.training = self.type in ['train', 'all', 'trainval']
+        self.training = self.type == 'train'
         self.num_rays = self.opt.num_rays if self.training else -1
 
         # initialize error_map
@@ -170,7 +182,7 @@ class NeRFDataset:
 
         self.rand_pose = opt.rand_pose
         self.data_type = opt.data_type
-        self.simple_norm = False if self.data_type in['mip', '3dfront'] else True # to control normalization in mip 360 dataset
+        self.simple_norm = self.data_type != 'mip' # to control normalization in mip 360 dataset
 
         print(f'[INFO] Detected dataset type: {self.data_type}')
 
@@ -179,52 +191,6 @@ class NeRFDataset:
             self._load_llff_dataset()
         elif self.data_type == 'mip':
             self._load_mip_dataset()
-            
-            if self.type == 'test':
-                return #prevent running _finalize_data() function
-
-            # Need to be rectified later
-            '''if self.type == 'test':
-                transform_path = os.path.join(self.root_path, 'transforms.json')
-
-                if os.path.exists(transform_path):
-                    with open(transform_path, "r") as f:
-                        transform = json.load(f)
-                        frames = transform['frames']
-                
-                else:
-                    #Fallback: create dummy frames from the poses you loaded
-                    frames = []
-                    for i in range(len(self.poses)):
-                        frames.append({'transform_matrix': self.poses[i].tolist()})
-                    
-                n_test = getattr(self.opt, 'n_test', 10)
-                # choose two random poses, and interpolate between.
-                f0, f1 = np.random.choice(frames, 2, replace=False)
-                pose0 = nerf_matrix_to_ngp(np.array(f0['transform_matrix'], dtype=np.float32), scale=self.scale, offset=self.offset) # [4, 4]
-                pose1 = nerf_matrix_to_ngp(np.array(f1['transform_matrix'], dtype=np.float32), scale=self.scale, offset=self.offset) # [4, 4]
-                rots = Rotation.from_matrix(np.stack([pose0[:3, :3], pose1[:3, :3]]))
-                slerp = Slerp([0, 1], rots)
-
-                self.poses = []
-                self.images = None # No images for the synthetic test views
-                for i in range(n_test + 1):
-                    ratio = np.sin(((i / n_test) - 0.5) * np.pi) * 0.5 + 0.5
-                    pose = np.eye(4, dtype=np.float32)
-                    pose[:3, :3] = slerp(ratio).as_matrix()
-                    pose[:3, 3] = (1 - ratio) * pose0[:3, 3] + ratio * pose1[:3, 3]
-                    self.poses.append(pose)
-                
-                self.poses = np.stack(self.poses, axis=0)
-                print(f"[INFO] Interpolated {n_test + 1} test poses for colmap-mip dataset.")
-                return # Skip further init'''
-
-        elif self.data_type == '3dfront':
-            self._load_3dfront_dataset()
-
-            if self.type == 'test':
-                return #prevent running _finalize_data() function
-
         else:
             raise NotImplementedError(f"Dataset type {self.data_type} not supported")
         
@@ -261,6 +227,7 @@ class NeRFDataset:
 
             #Get the list of filenames to be used for validation
             val_filenames_no_ext = set(val_data['test_view_list'])
+            checkTestViews(val_filenames_no_ext, [os.path.basename(frame['file_path'])[:-4] for frame in frames], self.opt.test_view_path)
 
             if self.type == 'train':
                 #Keep only the frames that are NOT in the validation list
@@ -287,7 +254,8 @@ class NeRFDataset:
                 print(f"[INFO] Validation set contains {len(frames)} views.")
         
         else:
-            raise NotImplementedError(f'[NeRFDataset] Cannot find test_view_path json under {self.root_path}')
+            raise FileNotFoundError(f'[NeRFDataset] Test-view list not found: {self.opt.test_view_path}. Pass --test_view_path with the '
+                                    f'example_test_views.json of the scene, which holds out the test views from training.')
 
 
         # Load images and poses
@@ -372,6 +340,7 @@ class NeRFDataset:
             self.poses[:, :3, 3] += np.array(self.offset)
 
     
+    # Adapted from SANeRF-HQ (Apache-2.0), see the note at the top of this file.
     def _load_mip_dataset(self):
         """ load MIP-NeRF 360 style dataset from COLMAP"""
         print(f'[INFO] MIP-NeRF 360 dataset...')
@@ -455,41 +424,26 @@ class NeRFDataset:
         pts3d = np.array([ptsdata[k].xyz for k in ptskeys]) # [M, 3]
         self.ptserr = np.array([ptsdata[k].error for k in ptskeys]) # [M]
         self.mean_ptserr = np.mean(self.ptserr)
-
-        print(f'enable_cam_center {self.opt.enable_cam_center}')
-
-        if self.simple_norm:
-            print("[INFO] Applying simple pose normalization for +Z forward compatibility...")
-            # Center the poses and points based on the point cloud center.
-            center = pts3d.mean(0)
-            poses[:, :3, 3] -= center
-            pts3d -= center
-
-            self.scale = 1 / np.linalg.norm(poses[:, :3, 3], axis=-1).max() 
-            print(f'[INFO] MIPDataset: auto-scale {self.scale:.4f}')
         
-        else:
-        
-            # # center pose
-            poses, pts3d, transforms = center_poses(poses, pts3d, self.opt.enable_cam_center)
-            self.transforms = transforms
-            print(f'[INFO] MIP Dataset: load poses {poses.shape}, points {pts3d.shape}')
+        # center pose
+        poses, pts3d, transforms = center_poses(poses, pts3d, self.opt.enable_cam_center)
+        self.transforms = transforms
+        print(f'[INFO] MIP Dataset: load poses {poses.shape}, points {pts3d.shape}')
 
-            # Coordinate system conversion (MIP-NeRF 360 specific)
-            poses[:, :3, 1:3] *= -1
-            poses = poses[:, [1, 0, 2, 3], :]
-            poses[:, 2] *= -1
+        # Coordinate system conversion (MIP-NeRF 360 specific)
+        poses[:, :3, 1:3] *= -1
+        poses = poses[:, [1, 0, 2, 3], :]
+        poses[:, 2] *= -1
 
-            # print(np.linalg.inv((nerf_matrix_to_ngp(temp))))
-            pts3d = pts3d[:, [1, 0, 2]]
-            pts3d[:, 2] *= -1
+        # print(np.linalg.inv((nerf_matrix_to_ngp(temp))))
+        pts3d = pts3d[:, [1, 0, 2]]
+        pts3d[:, 2] *= -1
 
-        
-            # auto-scale
-            #if self.scale == -1:
-            self.scale = 1 / np.linalg.norm(poses[:, :3, 3], axis=-1).max() 
-            print(f'[INFO] MIPDataset: auto-scale {self.scale:.4f}')      
-            
+    
+        # auto-scale
+        #if self.scale == -1:
+        self.scale = 1 / np.linalg.norm(poses[:, :3, 3], axis=-1).max() 
+        print(f'[INFO] MIPDataset: auto-scale {self.scale:.4f}')
 
         poses[:, :3, 3] *= self.scale
         pts3d *= self.scale
@@ -511,8 +465,6 @@ class NeRFDataset:
 
 
         # Check if a validation list is provided and apply the split
-        print(f'img_names {self.img_names.shape}')
-        #import pdb; pdb.set_trace()
         
         if self.opt.test_view_path and os.path.exists(self.opt.test_view_path):
             print(f"[INFO] Using validation list from: {self.opt.test_view_path}")
@@ -523,9 +475,10 @@ class NeRFDataset:
 
             # Assuming the JSON key is 'test_view_list'
             val_filenames_no_ext = set(val_data['test_view_list'])
+            checkTestViews(val_filenames_no_ext, [name[:-4] for name in self.img_names], self.opt.test_view_path)
             val_ids = [idx for idx in all_ids if self.img_names[idx][:-4] in val_filenames_no_ext]
             print(f'val_ids {val_ids} {self.img_names[val_ids[0]]}')
-            
+
             if self.type == 'train' or self.type == 'traingui':
                 train_ids = np.array([i for i in all_ids if i not in val_ids])
                 self.poses = self.poses[train_ids]
@@ -539,134 +492,12 @@ class NeRFDataset:
                 img_paths = img_paths[val_ids]
                 self.img_names = self.img_names[val_ids]
                 print(f"[INFO] Validation set contains {len(val_ids)} views.")
-
-            # 'test' or 'all' types will use all images, which is the default behavior before this change
-        
         else:
             print("[WARN] No val_list_path provided or file not found. Using all images for the current split.")
         
         if self.type == 'traingui':
             return # Don't need to load images, split etc only the metadata, poses for GUI purposes
 
-        #Load images
-        self.images = []
-        
-        for img_path in tqdm.tqdm(img_paths, desc=f'Loading {self.type} images'):
-            if not os.path.exists(img_path):
-                continue
-                
-            image = cv2.imread(img_path, cv2.IMREAD_UNCHANGED)
-            
-            if image.shape[-1] == 3:
-                image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-            else:
-                image = cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA)
-
-            if image.shape[0] != self.H or image.shape[1] != self.W:
-                image = cv2.resize(image, (self.W, self.H), interpolation=cv2.INTER_AREA)
-            
-            self.images.append(image)
-        
-        self.images = np.stack(self.images, axis=0).astype(np.float32)
-        
-    def _load_3dfront_dataset(self):
-        """Load 3D-FRONT dataset from transforms.json"""
-
-        print("[INFO] Loading 3D-FRONT dataset")
-
-        #Load transforms.json
-        if os.path.exists(os.path.join(self.root_path, 'transforms.json')):        
-            with open(os.path.join(self.root_path, 'transforms.json'), 'r') as f:
-                transform = json.load(f)
-        else:
-            raise NotImplementedError(f'[NeRFDataset] Cannot find transforms*.json under {self.root_path}')
-        
-        # obtain the offset from ground truth data
-        if 'room_bbox' in transform:
-            room_bbox = np.array(transform['room_bbox'])
-            self.offset = -(room_bbox[0] + room_bbox[1]) * 0.5 * self.scale
-        else:
-            print(f'[ERROR] room_bbox not found in transform')
-            return
-
-        self.H = int(transform["h"])
-        self.W = int(transform["w"])
-        
-        # For 3dfront dataset, we only have one image scale
-        img_folder = os.path.join(self.root_path, f"images_{self.downscale}")
-        if not os.path.exists(img_folder):
-            img_folder = os.path.join(self.root_path, "images")
-        
-        img_paths = []
-        poses = []
-        intrinsics = []
-        cam_near_far = None
-        pose = [] # [4, 4]
-
-        for frame in transform['frames']:
-            img_paths.append(os.path.join(self.root_path, frame['file_path']))
-            pose = nerf_matrix_to_ngp(np.array(frame['transform_matrix'],  dtype=np.float32), scale=1) # this may not be necessary
-            pose[:, 1:3] = -pose[:, 1:3] 
-            poses.append(pose)
-            intrinsics.append(np.array([transform["fl_x"], transform["fl_y"], transform["cx"], transform["cy"]], dtype=np.float32))
-        
-        img_names = [os.path.basename(img) for img in img_paths]
-        self.img_names = np.array(img_names)
-        img_paths = np.array(img_paths)
-        self.intrinsics = np.stack(intrinsics) # [N, 4]
-        self.poses = np.stack(poses)
-        
-
-        # Transform the poses around the origin coordinate system
-        self.pts3d = self.poses[:, :3, 3] # [M, 3]
-        self.poses, self.pts3d, transforms = center_poses(self.poses, self.pts3d, self.opt.enable_cam_center)
-        self.transforms = transforms
-
-        # Rescale the camera points
-        if self.scale == -1:
-            self.scale = 1 / np.linalg.norm(self.poses[:, :3, 3], axis=-1).max()
-            print(f'[INFO] 3D-FRONT Dataset: auto-scale {self.scale:.4f}')
-        self.poses[:, :3, 3] *= self.scale
-        self.pts3d *= self.scale
-        self.pts_aabb = np.concatenate([np.min(self.pts3d, axis=0), np.max(self.pts3d, axis=0)]) # [6]
-        if np.abs(self.pts_aabb).max() > self.opt.bound:
-            print(f'[WARN] 3D-FRONT Dataset: estimated AABB {self.pts_aabb.tolist()} exceeds provided bound {self.opt.bound}! Consider improving --bound to make scene included in trainable region.')
-
-
-        if self.opt.test_view_path and os.path.exists(self.opt.test_view_path):
-            print(f"[INFO] Using validation list from: {self.opt.test_view_path}")
-            all_ids = np.arange(self.img_names.shape[0])
-
-            with open(self.opt.test_view_path, 'r') as f:
-                val_data = json.load(f)
-
-            # Assuming the JSON key is 'test_view_list'
-            val_filenames_no_ext = set(val_data['test_view_list'])
-            val_ids = [idx for idx in all_ids if self.img_names[idx][:-4] in val_filenames_no_ext]
-            print(f'val_ids {val_ids} {self.img_names[val_ids[0]]}')
-            
-            if self.type == 'train' or self.type == 'traingui':
-                train_ids = np.array([i for i in all_ids if i not in val_ids])
-                self.poses = self.poses[train_ids]
-                self.intrinsics = self.intrinsics[train_ids]
-                img_paths = img_paths[train_ids]
-                self.img_names = self.img_names[train_ids]
-                print(f"[INFO] Excluded {len(val_ids)} views. Training with {len(self.poses)} views.")
-            elif self.type == 'val':
-                self.poses = self.poses[val_ids]
-                self.intrinsics = self.intrinsics[val_ids]
-                img_paths = img_paths[val_ids]
-                self.img_names = self.img_names[val_ids]
-                print(f"[INFO] Validation set contains {len(val_ids)} views.")
-
-            # 'test' or 'all' types will use all images, which is the default behavior before this change
-        
-        else:
-            print("[WARN] No val_list_path provided or file not found. Using all images for the current split.")
-        
-        if self.type == 'traingui':
-            return # Don't need to load images, split etc only the metadata, poses for GUI purposes
-        
         #Load images
         self.images = []
         
@@ -779,9 +610,7 @@ class NeRFDataset:
             }
 
         poses = self.poses[index]#.to(self.device) # [B, 4, 4]
-        '''if not self.training:
-            print(f'intrinsics {self.intrinsics.shape} poses {poses.shape} index {index} {self.intrinsics[index].shape} num_rays {num_rays}')'''
-            #import pdb; pdb.set_trace()
+
         # Handle intrinsics based on dataset type
         if hasattr(self, 'intrinsics') and len(self.intrinsics.shape) == 2:
             # MIP case: per-image intrinsics
@@ -797,7 +626,6 @@ class NeRFDataset:
 
         error_map = None if self.error_map is None else self.error_map[index]
         results = {}
-        #print(f'poses {poses.shape} intrinsics {intrinsics.shape} B {B}')
         
         if random_sample:
             rays = get_rays(poses, intrinsics, self.H, self.W, N=num_rays, error_map=error_map, patch_size=self.opt.patch_size, simple_norm=self.simple_norm)
@@ -806,7 +634,7 @@ class NeRFDataset:
         
        
         # Add MIP-specific fields
-        if random_sample or self.data_type in ['mip', '3dfront']:
+        if random_sample or self.data_type == 'mip':
             results['intrinsics'] = self.intrinsics[index].to(self.device) if hasattr(self, 'intrinsics') and \
                                                         len(self.intrinsics.shape) == 2 else intrinsics.unsqueeze(0)
             results['use_default_intrinsics'] = False
@@ -840,13 +668,10 @@ class NeRFDataset:
                 results['rays_o'] = rays['rays_o'].to(self.device).squeeze(1).unsqueeze(0)
                 results['rays_d'] = rays['rays_d'].to(self.device).squeeze(1).unsqueeze(0)
                 results['images'] = sampled_images.unsqueeze(0)
-                #print(f'sampled_images {sampled_images.shape} {sampled_images.min()} {sampled_images.max()}')
-                #print(f"rays[i] {rays['i'].shape} rays[j] {rays['j'].shape} i_min {rays['i'].min()} i_max {rays['i'].max()}")
             
             else:
                 image_for_sample = self.images[index].to(self.device) # [B, H, W, C]
                 image_for_sample = image_for_sample.squeeze(0) # [H, W, C]
-                #print(f'image_for_sample {image_for_sample.shape}')
                 
                 if num_rays > 0:
                     C = image_for_sample.shape[-1]
@@ -858,31 +683,13 @@ class NeRFDataset:
                 else: # Validation/testing
                     sampled_images = image_for_sample
                 
-                if self.data_type in ['mip', '3dfront']:
+                if self.data_type == 'mip':
                     sampled_images /= 255.0 # To, keep the values in [0,1]
 
                 
                 results['rays_o'] = rays['rays_o'].to(self.device)
                 results['rays_d'] = rays['rays_d'].to(self.device)
                 results['images'] = sampled_images.to(self.device)
-                
-    
-        '''if self.images is not None:
-            if num_rays != -1:
-                images = self.images[index, rays['j'], rays['i']].float() / 255 # [N, 3/4]
-            else:
-                images = self.images[index].squeeze(0).float() / 255 # [H, W, 3/4]
-
-            if self.training:
-                C = self.images.shape[-1]
-                images = images.view(-1, C)
-
-        results['images'] = images.to(self.device)
-            
-            #print(f'images {images.shape} {images.device} {sampled_images.shape}')
-
-        results['rays_o'] = rays['rays_o'].to(self.device)
-        results['rays_d'] = rays['rays_d'].to(self.device)'''
 
         results['H'] = self.H
         results['W'] = self.W
@@ -897,126 +704,6 @@ class NeRFDataset:
                 results['inds_coarse'] = rays['inds_coarse']    
             
         return results
-    
-    '''def collate(self, index):
-        num_rays = -1 # defaul, eval, test, train SAM use all rays
-        random_sample = False
-        
-        # Enable random sampling when using RGB loss
-        if self.training :#and (self.global_step > self.opt.ray_pair_rgb_iter or self.global_step / len(self.poses) > 3):
-            self.opt.random_image_batch = True
-            
-        if self.training:# and not self.opt.with_sam:
-            num_rays = self.opt.num_rays
-            if self.opt.random_image_batch:
-                # if self.opt.with_mask:
-                #     if self.global_step <= self.opt.ray_pair_rgb_iter or self.opt.ray_pair_rgb_iter < 0:
-                #         index = torch.randint(0, len(self.poses), size=(num_rays,), device=self.device if self.preload else 'cpu')
-                #         random_sample = True   
-                # else:
-                index = torch.randint(0, len(self.poses), size=(num_rays,), device=self.device if self.preload else 'cpu')
-                random_sample = True
-
-        H, W = self.H, self.W
-
-        poses = self.poses[index] # [1/N, 4, 4]
-
-        
-        intrinsics = self.intrinsics[index] # [1/N, 4]
-                
-                
-       
-        name = [self.img_names[i] for i in index]
-
-
-        results = {'H': H, 'W': W}
-        #print(f'results {results}')
-        
-
-        results['use_default_intrinsics'] = False#self.use_default_intrinsics
-
-        
-        error_map = None if self.error_map is None else self.error_map[index]
- 
-        # This part is for global sampling 
-        if self.opt.error_map:
-            rays = get_rays(poses, intrinsics, H, W, num_rays, device=self.device if self.preload else 'cpu', 
-                            patch_size=1, incoherent_mask=error_map,
-                            include_incoherent_region=True, incoherent_mask_size=self.opt.error_map_size, 
-                            random_sample=random_sample)
-        else:
-            rays = get_rays(poses, intrinsics, H, W, num_rays, device=self.device if self.preload else 'cpu', 
-                            patch_size=1, incoherent_mask=None,
-                            include_incoherent_region=False, incoherent_mask_size=self.H,
-                            random_sample=True)
-        #print(f"num_rays {num_rays} rays[rays_o] {rays['rays_o'].shape}")
-            
-        # This part is for sampling in local sense
-        if self.img_names is not None:
-            img_names = [self.img_names[i] for i in index]
-            names_without_suffix = []
-            for n in img_names:
-                names_without_suffix.append(n[:-4])
-            results['img_names'] = names_without_suffix
-        else:
-            results['img_names'] = None
-
-        if self.images is not None:
-            if num_rays != -1:
-                images = self.images[index, rays['j'], rays['i']].float() / 255 # [N, 3/4]
-            else:
-                images = self.images[index].squeeze(0).float() / 255 # [H, W, 3/4]
-
-            if self.training:
-                C = self.images.shape[-1]
-                images = images.view(-1, C)
-
-            results['images'] = images.to(self.device)
-        
-
-        if self.error_map is not None and self.training:
-            if num_rays != -1:
-                error_scale = self.opt.error_map_size / self.H
-                
-                r_j = (rays['j'] * error_scale).long()
-                r_i = (rays['i'] * error_scale).long()
-                
-                error_maps = self.error_map[index, r_j* self.opt.error_map_size + r_i] # [N]
-                if self.opt.mixed_sampling and self.global_step > self.opt.ray_pair_rgb_iter:
-                    
-                    local_r_j = (local_rays['j'] * error_scale).long()
-                    local_r_i = (local_rays['i'] * error_scale).long()
-                    local_error_maps = self.error_map[local_indices_expand, local_r_j* self.opt.error_map_size + local_r_i]
-                    error_maps = torch.cat([error_maps, local_error_maps], 0)
-            else:
-                error_maps = self.error_maps[index].squeeze(0) # [H, W]
-                
-                
-            if self.training:
-                error_maps = error_maps.view(-1)
-            results['error_maps'] = error_maps.to(self.device)
-        else:
-            results['error_maps'] = None
-            
-            
-
-        results['poses'] = poses.to(self.device)
-        results['intrinsics'] = intrinsics.to(self.device)
-
-        results['rays_o'] = rays['rays_o'].to(self.device)
-        results['rays_d'] = rays['rays_d'].to(self.device)
-        results['index'] = index.to(self.device) if torch.is_tensor(index) else index
-        if self.opt.error_map and self.training:
-            results['inds_coarse'] = rays['inds_coarse']
-
-        
-        toc = time.perf_counter()
-        # np.save(f'./debug/error_{self.epoch}.npy', self.error_map.detach().cpu().numpy())
-        # print(f"Downloaded the tutorial in {toc - tic:0.4f} seconds")
-        
-        
-        # np.save(f'debug/masks_{self.global_step}.npy', self.masks.cpu().numpy())
-        return results'''
 
     def dataloader(self):
         size = len(self.poses)

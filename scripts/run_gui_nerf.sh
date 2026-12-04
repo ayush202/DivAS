@@ -3,11 +3,11 @@
 
 # ---------------- User settings ----------------
 DATA_TYPE="mip"        # llff (forward-facing LLFF scenes) or mip (Mip-NeRF 360 scenes)
-LLFF_BOUND=8           # llff only. {trex: 32, fern: 2, fortress: 4, orchids: 4, horns: 8}
+LLFF_BOUND=32           # llff only. {trex: 32, fern: 2, fortress: 4, orchids: 4, horns: 8}
 
-EXPERIMENT_FOLDER="../3D_Segmentation/torch-ngp/experiments/360_scenes/garden/exp_2"
-DATASET_FOLDER_ROOT="../3D_Segmentation/datasets/360_scenes"
-DATASET_SCENE="garden"
+EXPERIMENT_FOLDER="experiments/360_scenes/garden/exp_1"
+DATASET_FOLDER_ROOT="../datasets/360_scenes"
+DATASET_SCENE="garden" #1 suffix for llff scenes in case of NeRF e.g. horns1, trex1
 # -----------------------------------------------
 
 INSTASEG_DATA_PATH="${DATASET_FOLDER_ROOT}/${DATASET_SCENE}"

@@ -653,7 +653,7 @@ class TorchNGPRenderAdapter:
         self.hyperparams = {}
 
         #Conditionally load parameters based on dataset type
-        if self.opt.data_type in ['mip', '3dfront']:
+        if self.opt.data_type == 'mip':
             print(f"[INFO] {self.opt.data_type} dataset detected. Loading params from NeRfDataset")
             mip_dataset = NeRFDataset(opt, device=self.device, type='traingui')
             assert opt.contract
@@ -712,10 +712,7 @@ class TorchNGPRenderAdapter:
                 print("[INFO] Setting object center of attention from stored transform")
                 # Use the new function to find the ideal look_at point from original poses
                 st = time.time()
-                if self.opt.data_type == 'mip':
-                    self.look_at = get_look_at_point(mip_poses)
-                else: #3dfront dataset
-                    self.look_at = np.array([0.0, 0.0, 0.0], dtype=np.float32)#mip_dataset.offset
+                self.look_at = get_look_at_point(mip_poses)
 
                 print(f"[INFO] Calculated look_at point: {self.look_at} in {time.time() - st} secs")
                 self.first_pose = first_pose
@@ -820,7 +817,7 @@ class TorchNGPRenderAdapter:
         c2w[:3, 2] = forward #Back vector
         c2w[:3, 3] = cam_pos
 
-        if self.opt.data_type in ['mip', '3dfront'] and not self.simple_norm:
+        if self.opt.data_type == 'mip' and not self.simple_norm:
             
             cam_pos = center + radius * np.array([
                 np.cos(theta) * np.sin(phi), #X
@@ -925,7 +922,7 @@ class TorchNGPRenderAdapter:
 
         intr  = np.array([effective_focal_x, effective_focal_y, self.cx * width, self.cy * height])
 
-        pts_3d =  project_to_3D(c2w, intr, width, height, pts_2d, depth_map, simple_norm=not self.opt.data_type in ['mip', '3dfront'])
+        pts_3d =  project_to_3D(c2w, intr, width, height, pts_2d, depth_map, simple_norm=self.opt.data_type != 'mip')
         return pts_3d, None
     
     def project_user_prompts(self, width, height, depth_map):
@@ -941,7 +938,7 @@ class TorchNGPRenderAdapter:
 
         intr  = np.array([effective_focal_x, effective_focal_y, self.cx * width, self.cy * height])
         
-        pts_2d = project_to_2D(c2w, intr, width, height, self.user_prompts, depth_map, simple_norm=not self.opt.data_type in ['mip', '3dfront'])
+        pts_2d = project_to_2D(c2w, intr, width, height, self.user_prompts, depth_map, simple_norm=self.opt.data_type != 'mip')
 
         return pts_2d
     
@@ -962,7 +959,7 @@ class TorchNGPRenderAdapter:
         pts_2d = project_to_2D(                                     
             c2w, intr, width, height,
             self.user_negative_prompts, depth_map,
-            simple_norm=not self.opt.data_type in ['mip', '3dfront'],
+            simple_norm=self.opt.data_type != 'mip',
         )                                                           
         return pts_2d
     
@@ -989,7 +986,7 @@ class TorchNGPRenderAdapter:
         pts_3d = project_to_3D(                                                                                                                            
             c2w, intr, width, height,                                                                                                
             pts_2d_curated, depth_map,                                                                                                                     
-            simple_norm=not self.opt.data_type in ['mip', '3dfront'],
+            simple_norm=self.opt.data_type != 'mip',
         )                                                                                                                            
                                                                                                                                     
         if self.user_negative_prompts.shape[0] == 0:
@@ -1054,7 +1051,6 @@ class TorchNGPRenderAdapter:
         dists = np.linalg.norm(diffs, axis=-1)  # (N,N)
         max_dist = np.max(dists)
 
-        print(f"Maximum distance between any two cameras: {max_dist:.4f}")
         return views, max_dist
     
     # ------------------------------------------------------------------ #
@@ -1085,7 +1081,7 @@ class TorchNGPRenderAdapter:
             screen_centers= np.array([self.cx, self.cy], dtype=np.float32),
             spp=spp,
             resolution=np.array([self.W, self.H], dtype=np.int32),
-            simple_norm=not self.opt.data_type in ['mip', '3dfront'],
+            simple_norm=self.opt.data_type != 'mip',
             hyperparams=self.hyperparams,
             device=self.device
         )
@@ -1375,7 +1371,6 @@ class GaussianSplattingRenderAdapter:
             c2w_poses = np.stack(c2w_poses)
             self._c2w_poses_colmap = c2w_poses
             cam_centers = c2w_poses[:, :3, 3]
-            print(f'cam_centers {cam_centers.shape}')
             scene_center = get_look_at_point(c2w_poses)  # look at this point
             dists = np.linalg.norm(cam_centers - scene_center, axis=1)
 
@@ -1433,7 +1428,6 @@ class GaussianSplattingRenderAdapter:
             raw_xyz = self.gaussians.get_xyz.detach().contiguous() # [N, 3]
             raw_opacities = self.gaussians.get_opacity.detach().contiguous() # [N, 1]
             N_total = raw_xyz.shape[0]
-            print(f'xyz {type(raw_xyz)} {raw_xyz.shape} opacities {type(raw_opacities)} {raw_opacities.shape}')
 
             # 2. Filter out NaNs and Infs (2DGS often has a few dead points)
             valid_splat_mask = ~torch.isnan(raw_xyz).any(dim=-1)
@@ -1450,8 +1444,6 @@ class GaussianSplattingRenderAdapter:
 
             #Set the bound and pad it by extra 5%
             self.bound = int(math.ceil(foreground_radius * 1.05))
-            print(f'xyz {type(xyz)} {xyz.shape} opacities {type(opacities)} {opacities.shape}')
-
             #Calculate Dynamic Grid size
             scene_radius = getattr(self.scene, 'cameras_extent', foreground_radius)
             target_voxel_size = max(
@@ -1476,7 +1468,6 @@ class GaussianSplattingRenderAdapter:
             valid_opacities = opacities[inside_mask].squeeze(-1).contiguous()
 
             N_valid = valid_xyz.shape[0]
-            print(f'Valid xyz {type(valid_xyz)} {valid_xyz.shape}')
 
             # We only need 1 cascade for 2DGS
             C = 1
@@ -1728,7 +1719,7 @@ class GaussianSplattingRenderAdapter:
 
         Args:
             width, height: Image dimensions
-            raw_depth_map: [H, W, N] raw depth map; channel 6 = median depth
+            raw_depth_map: [H, W, N] raw depth map; channel 3 = median depth
         Returns:
             np.ndarray: [M, 2] visible 2D points, or empty [0, 2] array
 
@@ -1746,7 +1737,7 @@ class GaussianSplattingRenderAdapter:
         fy= (0.5 * height) / np.tan(0.5 * self.fovY)
         intr = np.array([fx, fy, width / 2.0, height / 2.0])
 
-        depth_2d = raw_depth_map[..., 6]   # median depth [ H, W]
+        depth_2d = raw_depth_map[..., 3]   # median depth [ H, W]
 
         pts_2d = project_to_2D(c2w_tensor, intr, width, height, self.user_prompts, depth_2d, simple_norm=True, backbone='2dgs')
 
@@ -1765,7 +1756,7 @@ class GaussianSplattingRenderAdapter:
         focal_x = self.W / (2.0 * np.tan(self.fovX / 2.0))
         focal_y = self.H / (2.0 * np.tan(self.fovY / 2.0))
         intr = np.array([focal_x, focal_y, self.W * 0.5, self.H * 0.5])
-        depth_2d = raw_depth_map[..., 6]
+        depth_2d = raw_depth_map[..., 3]
 
         pts_2d = project_to_2D(c2w_tensor, intr, width, height, self.user_negative_prompts, depth_2d, simple_norm=True, backbone='2dgs')
 
@@ -1843,7 +1834,7 @@ class GaussianSplattingRenderAdapter:
     def render_depth_probe(self, w2c, W, H):
         """
         Render raw depth map at arbitrary resolution for Strategy 2 probing,
-        Returns raw_depth [h, W, 7] (channel 6 = median depth)
+        Returns raw_depth [H, W, 4] (channel 3 = median depth)
         
         """
         minicam = self._make_minicam(w2c, W, H)
@@ -1851,7 +1842,7 @@ class GaussianSplattingRenderAdapter:
         with torch.no_grad():
             result = gs_render(minicam, self.gaussians, self.pipe, self.bg_color, compute_depth_maps=True)
         
-        raw_depth = result["depth_range_max"].permute(1, 2, 0).cpu().numpy()  # [H , W, 7]
+        raw_depth = result["depth_range_max"].permute(1, 2, 0).cpu().numpy()  # [H , W, 4]
         return raw_depth
     
     def set_render_segment(self, value, device):
@@ -1943,11 +1934,11 @@ class GaussianSplattingRenderAdapter:
 
         # ------------------------------------------------------------------ #
         # Integral images for the k new views only                            #
-        # --- Compute integral image of num_samples (channel 4) for O(1) range queries ---
+        # --- Compute integral image of num_samples (channel 2) for O(1) range queries ---
         # This lets the CUDA kernel compute mean splat count over any rectangular
         # footprint in O(1), enabling scene-adaptive depth tolerance tightening.
         # ------------------------------------------------------------------ #
-        new_num_samples = new_depths_gpu[:, :, :, 4].float()       # [k, H, W]
+        new_num_samples = new_depths_gpu[:, :, :, 2].float()       # [k, H, W]
         new_integral = torch.zeros((k, height + 1, width + 1), dtype=torch.int64, device=device)
         new_integral[:, 1:, 1:] = torch.cumsum(
           torch.cumsum(new_num_samples, dim=1), dim=2).to(torch.int64)                                           
@@ -2010,7 +2001,6 @@ class GaussianSplattingRenderAdapter:
         n_elements        = self.grid_size ** 3
         consensus_threshold = np.float32(0.5)                       
         num_voxels_set    = torch.zeros(1, dtype=torch.int32, device=device)
-        max_dist_found    = torch.zeros(2, dtype=torch.float32, device=device)
         min_near          = 0.01 # Same as znear in _make_minicam
         
         self._voxel_view_mask.zero_()
@@ -2053,7 +2043,6 @@ class GaussianSplattingRenderAdapter:
             focal_lengths_gpu,
             screen_centers_gpu,
             num_voxels_set,
-            max_dist_found,
             self.hyperparams,
             consensus_threshold,
             integral_gpu,
@@ -2158,14 +2147,13 @@ class GaussianSplattingRenderAdapter:
                 surfel_extents    = torch.zeros(n_seg, 4, dtype=torch.float32, device=self.device)  # required by signature; unused here
                 # we won't act on the unprojected (u,v) here. Set MIN_COS_GRAZE=0 so no abstention.                                          
                 seg_depth_min    = self._seg_depths_gpu[..., 0].contiguous()                                                                 
-                seg_depth_median = self._seg_depths_gpu[..., 6].contiguous()                                                                 
+                seg_depth_median = self._seg_depths_gpu[..., 3].contiguous()                                                                 
                 MIN_COS_GRAZE    = 0.0
-                #print(f'Time taken in _apply_segmentation_to_gaussians before entering the Filter-3 kernel:{time.time() - st} secs')
                 
                 segmentation.surfel_footprint_coverage_gather(             
                     n_seg, self._n_seg_masks,
                     seg_positions, seg_scales, seg_quats,                  
-                    self._seg_masks_gpu, self._seg_depths_gpu, 7,
+                    self._seg_masks_gpu, self._seg_depths_gpu, self._seg_depths_gpu.shape[-1],
                     seg_depth_min, seg_depth_median, MIN_COS_GRAZE,        
                     self._seg_cams_gpu, self._resolution_gpu,
                     self._focal_lengths_gpu, self._screen_centers_gpu,     

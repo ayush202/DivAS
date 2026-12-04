@@ -1,5 +1,5 @@
 #!/usr/bin/env python3              
-"""                                 
+"""   
 Evaluation launcher _ switch backbone & experiment params here.           
 Run from the repository root:
     python scripts/eval.py                         # NeRF defaults
@@ -15,21 +15,21 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The data type decides which hash grid encoder is loaded (same as scripts/run_gui_nerf.sh).
 ENCODER_DIRS = {"llff": "LLFF_encoder", "mip": "MIP_encoder"}
 
-# ================================================================                                                                                     
+# ================================================================          
 #  EXPERIMENT CONFIGURATION _ edit these for each experiment              
 # ================================================================ 
 
 # --- Backbone selection ---        
-BACKBONE = "2dgs"           # "nerf" or "2dgs"                              
+BACKBONE = "nerf"           # "nerf" or "2dgs"
 
-# --- Paths ---                     
-DATASET_PATH = "../3D_Segmentation/datasets/360_scenes/garden"                             
-NERF_WORKSPACE = "../3D_Segmentation/torch-ngp/experiments/360_scenes/garden/exp_2" 
+# --- Paths ---      
+DATASET_PATH = "../datasets/360_scenes/garden"              
+NERF_WORKSPACE = "experiments/360_scenes/garden/exp_1" 
 GS_WORKSPACE = "../3D_Segmentation/2d-gaussian-splatting/output/360_scenes/garden"    # Change to your 2DGS output path    
 
-# --- Resolution ---                
+# --- Resolution --- 
 NERF_H, NERF_W = 3361, 5187          # NeRF native resolution             
-GS_H, GS_W = 3361, 5187          # 0 = use training resolution from checkpoint                                                                     
+GS_H, GS_W = 3361, 5187          # 0 = use training resolution from checkpoint         
 
 # --- Mask threshold ---            
 NERF_MASK_THRESHOLD = 0.1           
@@ -43,8 +43,8 @@ DATA_TYPE = "mip"                    # "llff", "mip"
 RENDER_TRAJECTORY = None#"trajectory_files/GS/bonsai/trajectory_mip_gs.json"           # e.g., "path/to/trajectory.json"   
 
 # --- Extra outputs ---             
-SAVE_OVERLAY = False                
-SAVE_RGB = False                    
+SAVE_OVERLAY = False 
+SAVE_RGB = False     
 
 # ================================================================
 
@@ -76,11 +76,11 @@ def main():
     parser = argparse.ArgumentParser(description="Eval launcher")
     parser.add_argument('--backbone', type=str, default=BACKBONE, choices=['nerf', '2dgs'])
     parser.add_argument('--mask_threshold', type=float, default=None)
-    parser.add_argument('--save_overlay', action='store_true', default=SAVE_OVERLAY)                                                                   
-    parser.add_argument('--save_rgb', action='store_true', default=SAVE_RGB)                                                                           
+    parser.add_argument('--save_overlay', action='store_true', default=SAVE_OVERLAY)       
+    parser.add_argument('--save_rgb', action='store_true', default=SAVE_RGB)
     parser.add_argument('--render_trajectory', type=str, default=RENDER_TRAJECTORY)    
-    parser.add_argument('--seg_checkpoint', type=str, default=None)                                                                
-    parser.add_argument('--H', type=int, default=None)                    
+    parser.add_argument('--seg_checkpoint', type=str, default=None)    
+    parser.add_argument('--H', type=int, default=None)     
     parser.add_argument('--W', type=int, default=None)
     parser.add_argument('--data_type', type=str, default=DATA_TYPE, choices=list(ENCODER_DIRS))
     args = parser.parse_args()
@@ -98,40 +98,40 @@ def main():
     if backbone == 'nerf':
         workspace = NERF_WORKSPACE
         H = args.H if args.H else NERF_H
-        W = args.W if args.W else NERF_W                                  
-        threshold = args.mask_threshold if args.mask_threshold is not None else NERF_MASK_THRESHOLD                                                    
-    else:                           
+        W = args.W if args.W else NERF_W    
+        threshold = args.mask_threshold if args.mask_threshold is not None else NERF_MASK_THRESHOLD       
+    else:            
         workspace = GS_WORKSPACE    
-        H = args.H if args.H else GS_H                                    
-        W = args.W if args.W else GS_W                                    
+        H = args.H if args.H else GS_H      
+        W = args.W if args.W else GS_W      
         threshold = args.mask_threshold if args.mask_threshold is not None else GS_MASK_THRESHOLD
     
     # Build the command             
     eval_script = os.path.join(REPO_ROOT, 'files', 'code_files', 'evaluation.py')
-    cmd = [                         
+    cmd = [          
         sys.executable, eval_script,
-        DATASET_PATH,               
+        DATASET_PATH,
         "--workspace", workspace,   
         "--backbone", backbone,     
-        "--mask_threshold", str(threshold),                               
-        "--cumulative_weight", str(CUMULATIVE_WEIGHT),                    
+        "--mask_threshold", str(threshold), 
+        "--cumulative_weight", str(CUMULATIVE_WEIGHT),     
     ]
 
-    if H > 0:                       
+    if H > 0:        
         cmd.extend(["--H", str(H)]) 
-    if W > 0:                       
+    if W > 0:        
         cmd.extend(["--W", str(W)]) 
 
     if args.seg_checkpoint:
           cmd.extend(["--seg_checkpoint", args.seg_checkpoint])
 
     traj = args.render_trajectory   
-    if traj:                        
-        cmd.extend(["--render_trajectory", traj])                         
+    if traj:         
+        cmd.extend(["--render_trajectory", traj])          
                                     
     if args.save_overlay:           
-        cmd.append("--save_overlay")                                      
-    if args.save_rgb:               
+        cmd.append("--save_overlay")        
+    if args.save_rgb:
         cmd.append("--save_rgb")    
 
     env = buildEnv(dataType)

@@ -215,9 +215,7 @@ int CudaRasterizer::Rasterizer::forward(
 	const float* cam_pos,
 	const float tan_fovx, float tan_fovy,
 	const bool prefiltered,
-	const bool compute_depth_maps, // edited by me
-	const bool mask_aware_clip,
-	const float* surfel_extents,
+	const bool compute_depth_maps, // DivAS:write the segmentation depth maps
 	float* out_color,
 	float* out_others,
 	int* radii,
@@ -342,8 +340,6 @@ int CudaRasterizer::Rasterizer::forward(
 		out_color,
 		out_others,
 		compute_depth_maps,
-		mask_aware_clip,
-		reinterpret_cast<const float4*>(surfel_extents), // cast [N,4] floats to float4*
 		cumulative_weight	
 	), debug)
 

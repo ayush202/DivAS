@@ -55,7 +55,7 @@ class ModelParams(ParamGroup):
         self.data_device = "cuda"
         self.eval = False
 
-        #edited by me
+        # DivAS: json file in the scene folder that lists the held-out test views.
         self.test_split_json = ""
 
         self.render_items = ['RGB', 'Alpha', 'Normal', 'Depth', 'Edge', 'Curvature']
@@ -72,7 +72,7 @@ class PipelineParams(ParamGroup):
         self.compute_cov3D_python = False
         self.depth_ratio = 0.0
         self.debug = False
-        self.cumulative_weight = 0.75
+        self.cumulative_weight = 0.75 # DivAS: weight threshold of the depth_max map to self.cumulative_weight = 0.75.
         super().__init__(parser, "Pipeline Parameters")
 
 class OptimizationParams(ParamGroup):

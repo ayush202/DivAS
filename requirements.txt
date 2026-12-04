@@ -1,0 +1,34 @@
+# Python packages imported by DivAS (both backbones), pinned to the versions we tested.
+# Install PyTorch 2.0.1 and torchvision 0.15.2 for CUDA 11.8 first (see Installation in README.md).
+# The CUDA extensions (shencoder, raymarching, segmentation, the grid encoders,
+# diff-surfel-rasterization and simple-knn) are built from source, as described in README.md.
+
+numpy==1.26.3                    # PyTorch 2.0.1 is built against NumPy 1.x
+scipy==1.15.3
+opencv-python-headless==4.11.0.86
+pillow>=9.0,<13                  # tested with 12.3.0. A range, so an existing Pillow is kept
+matplotlib==3.10.9
+tqdm==4.70.1
+packaging>=20.0,<26              # tested with 25.0. Only packaging.version is used
+rich>=12.0,<16                   # tested with 15.0.0. Only rich.console is used
+
+# NeRF backbone and training
+trimesh==4.7.3
+PyMCubes==0.1.6
+imageio==2.37.4
+tensorboardX==2.6.5
+torch-ema==0.3
+torch_efficient_distloss==0.1.3
+lpips==0.1.4
+torchmetrics==1.9.0
+
+# 2DGS backbone
+plyfile==0.8.1
+
+# GUI and Segment Anything
+dearpygui==2.0.0
+segment-anything @ git+https://github.com/facebookresearch/segment-anything.git@dca509fe793f601edb92606367a655c15ac00fdf
+
+# Building the CUDA extensions
+ninja==1.13.2
+setuptools==78.1.1               # PyTorch 2.0.1 imports pkg_resources to build extensions. Newer setuptools (e.g. 84.2.1) no longer ships it
